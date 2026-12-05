@@ -1,11 +1,17 @@
-def send_gmail(to_email, subject, body):
-    sender_email = "kesharimrpriyanshu@gmail.com"  # Jahan client ka reply aayega
-    msg = MIMEText(body, "plain", "utf-8")
-    msg["Subject"] = subject
-    msg["From"] = f"Priyanshu <{sender_email}>"
-    msg["To"] = to_email
-
-    with smtplib.SMTP("smtp-relay.brevo.com", 587) as server:
-        server.starttls()
-        server.login(GMAIL_USER, GMAIL_APP_PASSWORD)
-        server.sendmail(sender_email, [to_email], msg.as_string())
+SEARCH_QUERIES = [
+    '"environmental consulting" Houston TX contact',
+    '"EHS consulting" Dallas TX contact',
+    '"TCEQ" "EPA" environmental consulting Austin TX',
+    '"environmental compliance" San Antonio TX contact',
+    '"environmental consulting" Fort Worth TX contact',
+    '"air permitting" environmental consultant Texas',
+    '"stormwater" SWPPP environmental consulting Texas',
+    '"environmental consulting" Corpus Christi TX',
+    '"environmental consulting" Midland Odessa TX',
+    '"environmental engineering" Beaumont Port Arthur TX',
+    '"EHS compliance" El Paso TX',
+    '"environmental consulting" Waco Tyler TX',
+    '"hazardous waste" environmental consultant Texas',
+    '"industrial hygiene" EHS consulting Houston TX',
+    '"spcc" environmental compliance consulting Texas'
+]
