@@ -1,0 +1,42 @@
+name: Daily Client Hunter & Gmail Outreach
+
+on:
+  schedule:
+    # Har Monday se Friday 12:30 UTC (6:00 PM IST / 6:30 AM Texas Time)
+    - cron: '30 12 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  daily-outreach:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+
+      - name: Hunt Clients & Send 6 Emails via Gmail
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+        run: |
+          python daily_mailer.py
+
+      - name: Save Sent Clients Log
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          git add sent_clients.csv
+          git commit -m "Log daily outreach clients" || exit 0
+          git push
