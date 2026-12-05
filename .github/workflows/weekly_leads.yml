@@ -1,4 +1,4 @@
-name: Daily Texas EPA Client Hunting & Auto Outreach
+name: Auto Client Hunter & Texas EPA Outreach
 
 on:
   schedule:
@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 jobs:
-  leads-and-outreach:
+  hunt-and-outreach:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -25,28 +25,28 @@ jobs:
         run: |
           pip install -r requirements.txt
 
-      - name: Extract Fresh EPA Leads (Every Monday or Manual Run)
+      - name: Extract Fresh EPA Leads (Mondays or Manual Run)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           if [ "$(date -u +%u)" = "1" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             python main.py
           else
-            echo "Not Monday - using this week's existing leads CSV."
+            echo "Using this week's existing texas_epa_leads.csv"
           fi
 
-      - name: Run Daily Auto Client Hunter & Outreach
+      - name: Run Auto Client Hunter & Mailer
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
         run: |
-          python outreach.py
+          python client_hunter.py
 
-      - name: Save Updated Leads & Sent Clients Log
+      - name: Save Hunted Clients & Leads to Repo
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
-          git add texas_epa_leads.csv sent_clients.csv
-          git commit -m "Daily auto-update leads and outreach log" || exit 0
+          git add texas_epa_leads.csv hunted_clients.csv
+          git commit -m "Auto-update hunted clients and leads" || exit 0
           git push
