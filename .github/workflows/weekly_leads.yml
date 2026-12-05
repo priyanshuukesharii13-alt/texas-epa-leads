@@ -1,16 +1,16 @@
-name: Weekly Texas EPA Leads Automation
+name: Weekly Texas EPA Leads & Auto Outreach
 
 on:
   schedule:
-    # Har Monday 12:00 UTC (5:30 PM IST / 7:00 AM US Texas Time) chalega
-    - cron: '0 12 * * 1'
-  workflow_dispatch: # Manual button se kabhi bhi run karne ke liye
+    # Har Monday aur Wednesday 12:30 UTC (6:00 PM IST / 6:30 AM Texas Time)
+    - cron: '30 12 * * 1,3'
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  generate-leads:
+  leads-and-outreach:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -19,19 +19,32 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: '3.11'
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: |
+          pip install -r requirements.txt
 
-      - name: Run EPA Lead Pipeline
+      - name: Extract Fresh EPA Leads (Mondays or Manual Run)
+        if: github.event.schedule == '30 12 * * 1' || github.event_name == 'workflow_dispatch'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: python main.py
-
-      - name: Commit and push updated CSV
         run: |
-          git config --local user.email "action@github.com"
-          git config --local user.name "GitHub Action"
-          git add texas_epa_leads.csv
-          git diff --quiet && git diff --staged --quiet || (git commit -m "Auto-update weekly Texas EPA leads" && git push)
+          python main.py
+
+      - name: Run Auto Client Hunter & Gmail Outreach
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          GOOGLE_SHEET_URL: ${{ secrets.GOOGLE_SHEET_URL }}
+        run: |
+          python outreach.py
+
+      - name: Save Updated Leads & Sent Clients Log
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          git add texas_epa_leads.csv sent_clients.csv
+          git commit -m "Auto-update leads and outreach log" || exit 0
+          git push
