@@ -2,3 +2,4 @@ requests
 pandas
 google-generativeai
 ddgs
+beautifulsoup4
