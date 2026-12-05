@@ -1,9 +1,9 @@
-name: Weekly Texas EPA Leads & Auto Outreach
+name: Daily Texas EPA Client Hunting & Auto Outreach
 
 on:
   schedule:
-    # Har Monday aur Wednesday 12:30 UTC (6:00 PM IST / 6:30 AM Texas Time)
-    - cron: '30 12 * * 1,3'
+    # Har Monday se Friday 12:30 UTC (6:00 PM IST / 6:30 AM Texas Time)
+    - cron: '30 12 * * 1-5'
   workflow_dispatch:
 
 permissions:
@@ -25,19 +25,21 @@ jobs:
         run: |
           pip install -r requirements.txt
 
-      - name: Extract Fresh EPA Leads (Mondays or Manual Run)
-        if: github.event.schedule == '30 12 * * 1' || github.event_name == 'workflow_dispatch'
+      - name: Extract Fresh EPA Leads (Every Monday or Manual Run)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
-          python main.py
+          if [ "$(date -u +%u)" = "1" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            python main.py
+          else
+            echo "Not Monday - using this week's existing leads CSV."
+          fi
 
-      - name: Run Auto Client Hunter & Gmail Outreach
+      - name: Run Daily Auto Client Hunter & Outreach
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
-          GOOGLE_SHEET_URL: ${{ secrets.GOOGLE_SHEET_URL }}
         run: |
           python outreach.py
 
@@ -46,5 +48,5 @@ jobs:
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
           git add texas_epa_leads.csv sent_clients.csv
-          git commit -m "Auto-update leads and outreach log" || exit 0
+          git commit -m "Daily auto-update leads and outreach log" || exit 0
           git push
