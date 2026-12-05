@@ -56,7 +56,7 @@ BLACKLIST_DOMAINS = {
     "linkedin.com", "yelp.com", "yellowpages.com", "bbb.org", "zoominfo.com",
     "dnb.com", "mapquest.com", "expertise.com", "clutch.co", "glassdoor.com",
     "indeed.com", "facebook.com", "instagram.com", "twitter.com", "x.com",
-    "wikipedia.org", "google.com", "bing.com", "yahoo.com",
+    "wikipedia.org", "google.com", "bing.com", "yahoo.com", "stormcon.com",
     "brightskyenv.com", "esepartners.com", "rsbenv.com",
     "sscienvironmental.com", "precisionehs.com",
     "environeerconsulting.com", "rangerenv.com"
@@ -67,6 +67,8 @@ JUNK_EMAIL_PREFIXES = (
     "privacy", "legal", "billing", "accounts", "webmaster", "admin",
     "support@wix", "sentry", "example", "sales@"
 )
+
+SKIP_TITLE_WORDS = ("internship", "internships", "job", "career", "conference", "magazine", "university", "college")
 
 
 def get_known_domains():
@@ -117,13 +119,17 @@ def get_domain(url):
     return urlparse(url).netloc.lower().replace("www.", "")
 
 
-def is_valid_boutique_site(url):
+def is_valid_boutique_site(url, title=""):
     domain = get_domain(url)
     if not domain or "." not in domain:
         return False
     if domain.endswith((".gov", ".edu", ".org")):
         return False
-    return not any(blocked in domain for blocked in BLACKLIST_DOMAINS)
+    if any(blocked in domain for blocked in BLACKLIST_DOMAINS):
+        return False
+    if any(bad_word in title.lower() for bad_word in SKIP_TITLE_WORDS):
+        return False
+    return True
 
 
 def search_web(query):
@@ -198,6 +204,13 @@ def extract_email_and_info(base_url):
     return (valid_emails[0] if valid_emails else None), specialty
 
 
+def clean_firm_name(raw_title, domain):
+    title = raw_title.split("|")[0].split("-")[0].strip()
+    if len(title) <= 4 or title.lower() in ("home", "contact", "contact us", "about", "about us"):
+        return domain.split(".")[0].replace("-", " ").title()
+    return title
+
+
 def hunt_new_clients(target_new=8):
     known_domains = get_known_domains()
     random.shuffle(SEARCH_QUERIES)
@@ -214,16 +227,14 @@ def hunt_new_clients(target_new=8):
             if found_count >= target_new:
                 break
             domain = get_domain(url)
-            if not is_valid_boutique_site(url) or domain in known_domains:
+            if not is_valid_boutique_site(url, raw_title) or domain in known_domains:
                 continue
 
             email, specialty = extract_email_and_info(url)
             if not email:
                 continue
 
-            title = raw_title.split("|")[0].split("-")[0].strip()
-            firm_name = title if len(title) > 3 else domain.split(".")[0].capitalize()
-
+            firm_name = clean_firm_name(raw_title, domain)
             save_new_client(firm_name, domain, email, specialty)
             known_domains.add(domain)
             found_count += 1
@@ -285,44 +296,44 @@ Priyanshu
 
 Return ONLY valid JSON with two keys: "subject" and "body".
 """
-    try:
-        model = genai.GenerativeModel(
-            "gemini-2.5-flash",
-            generation_config={
-                "response_mime_type": "application/json",
-                "temperature": 0.3
-            }
-        )
-        response = model.generate_content(prompt)
+    for model_name in ("gemini-3.5-flash-lite", "gemma-4-26b-a4b-it"):
+        try:
+            gen_config = {"temperature": 0.3}
+            if "gemini" in model_name:
+                gen_config["response_mime_type"] = "application/json"
 
-        clean_parts = []
-        if getattr(response, "candidates", None):
-            for candidate in response.candidates:
-                content = getattr(candidate, "content", None)
-                for part in getattr(content, "parts", []):
-                    if getattr(part, "thought", False):
-                        continue
-                    text_val = getattr(part, "text", None)
-                    if text_val:
-                        clean_parts.append(text_val)
+            model = genai.GenerativeModel(model_name, generation_config=gen_config)
+            response = model.generate_content(prompt)
 
-        raw_text = "".join(clean_parts).strip() if clean_parts else getattr(response, "text", "").strip()
-        json_match = re.search(r"\{.*\}", raw_text, re.DOTALL)
-        if not json_match:
-            return "", ""
+            clean_parts = []
+            if getattr(response, "candidates", None):
+                for candidate in response.candidates:
+                    content = getattr(candidate, "content", None)
+                    for part in getattr(content, "parts", []):
+                        if getattr(part, "thought", False):
+                            continue
+                        text_val = getattr(part, "text", None)
+                        if text_val:
+                            clean_parts.append(text_val)
 
-        data = json.loads(json_match.group(0))
-        subject = str(data.get("subject", "")).strip()
-        body = str(data.get("body", "")).strip()
+            raw_text = "".join(clean_parts).strip() if clean_parts else getattr(response, "text", "").strip()
+            json_match = re.search(r"\{.*\}", raw_text, re.DOTALL)
+            if not json_match:
+                continue
 
-        if is_clean_email(subject, body):
-            return subject, body
-        else:
-            print(f"Firewall blocked imperfect draft for {firm_name}.")
-            return "", ""
-    except Exception as e:
-        print(f"Generation error for {firm_name}: {e}")
-        return "", ""
+            data = json.loads(json_match.group(0))
+            subject = str(data.get("subject", "")).strip()
+            body = str(data.get("body", "")).strip()
+
+            if is_clean_email(subject, body):
+                return subject, body
+            else:
+                print(f"Firewall blocked imperfect draft from {model_name} for {firm_name}.")
+        except Exception as e:
+            print(f"Model {model_name} error for {firm_name}: {e}")
+            continue
+
+    return "", ""
 
 
 def send_email(to_email, subject, body):
@@ -370,7 +381,7 @@ def main():
         pending_count = len(df_check[df_check["Status"] == "Pending"])
 
     if pending_count < MAX_EMAILS_PER_DAY:
-        print(f"Pending clients ({pending_count}) < {MAX_EMAILS_PER_DAY}. Hunting new clients...")
+        print(f"Pending clients ({pending_count}) less than {MAX_EMAILS_PER_DAY}. Hunting new clients...")
         hunt_new_clients(target_new=8)
 
     if not os.path.exists(HUNTED_FILE):
@@ -386,17 +397,24 @@ def main():
         if str(row.get("Status", "")).strip() != "Pending":
             continue
 
-        firm_name = str(row["Firm_Name"])
-        domain = str(row["Domain"])
-        email = str(row["Email"])
+        domain = str(row["Domain"]).lower().strip()
+        raw_firm = str(row["Firm_Name"])
+        email = str(row["Email"]).strip()
         specialty = str(row.get("Specialty", ""))
 
+        if any(blocked in domain for blocked in BLACKLIST_DOMAINS) or any(w in raw_firm.lower() for w in SKIP_TITLE_WORDS):
+            hunted_df.at[idx, "Status"] = "Skipped"
+            hunted_df.to_csv(HUNTED_FILE, index=False)
+            continue
+
+        firm_name = clean_firm_name(raw_firm, domain)
         subject, body = write_attractive_email(firm_name, specialty, email, leads_context)
         if not subject or not body:
             continue
 
         try:
             send_email(email, subject, body)
+            hunted_df.at[idx, "Firm_Name"] = firm_name
             hunted_df.at[idx, "Status"] = f"Sent ({datetime.utcnow().strftime('%Y-%m-%d')})"
             hunted_df.to_csv(HUNTED_FILE, index=False)
             log_sent_history(firm_name, domain, email, subject)
