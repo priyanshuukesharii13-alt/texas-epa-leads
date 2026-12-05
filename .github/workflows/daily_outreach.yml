@@ -25,7 +25,7 @@ jobs:
         run: |
           pip install -r requirements.txt
 
-      - name: Hunt Clients & Send 6 Emails via Gmail
+      - name: Run Daily Mailer (with Auto Client Hunter)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
@@ -33,10 +33,11 @@ jobs:
         run: |
           python daily_mailer.py
 
-      - name: Save Sent Clients Log
+      - name: Save Hunted & Sent Clients Log
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
-          git add sent_clients.csv
-          git commit -m "Log daily outreach clients" || exit 0
+          [ -f hunted_clients.csv ] && git add hunted_clients.csv
+          [ -f sent_clients.csv ] && git add sent_clients.csv
+          git commit -m "Log daily hunted and sent clients" || exit 0
           git push
