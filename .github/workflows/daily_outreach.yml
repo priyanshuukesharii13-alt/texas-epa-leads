@@ -1,16 +1,29 @@
-name: Daily Client Hunter & Gmail Outreach
+name: Low-Volume Multi-Channel Acquisition & Stop System
 
 on:
   schedule:
-    # Har Monday se Friday 12:30 UTC (6:00 PM IST / 6:30 AM Texas Time)
-    - cron: '30 12 * * 1-5'
+    # Runs every 2 hours Mon-Fri; country_calendar.py gates outreach to each target's local business hours
+    - cron: '15 */2 * * 1-5'
   workflow_dispatch:
+    inputs:
+      command:
+        description: 'Optional manual command (e.g., STATUS, PAUSE ACQUISITION, RESUME ACQUISITION, SET DAILY LIMIT 10)'
+        required: false
+        default: ''
+      auth_token:
+        description: 'COMMAND_AUTH_TOKEN (required if running a command)'
+        required: false
+        default: ''
+      authorize:
+        description: 'Explicit authorization to resume after 40/50 client stop (true/false)'
+        required: false
+        default: 'false'
 
 permissions:
   contents: write
 
 jobs:
-  daily-outreach:
+  acquisition-engine:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -25,19 +38,34 @@ jobs:
         run: |
           pip install -r requirements.txt
 
-      - name: Run Daily Mailer (with Auto Client Hunter)
+      - name: Execute Manual Command (If Provided)
+        if: github.event.inputs.command != ''
+        env:
+          COMMAND_AUTH_TOKEN: ${{ secrets.COMMAND_AUTH_TOKEN }}
+        run: |
+          AUTH_FLAG=""
+          if [ "${{ github.event.inputs.authorize }}" = "true" ]; then
+            AUTH_FLAG="--authorize"
+          fi
+          python control.py "${{ github.event.inputs.command }}" --token "${{ github.event.inputs.auth_token }}" $AUTH_FLAG
+
+      - name: Run Multi-Channel Acquisition & Reply Monitor
+        if: github.event.inputs.command == ''
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          IMAP_APP_PASSWORD: ${{ secrets.IMAP_APP_PASSWORD }}
+          COMMAND_AUTH_TOKEN: ${{ secrets.COMMAND_AUTH_TOKEN }}
         run: |
           python daily_mailer.py
 
-      - name: Save Hunted & Sent Clients Log
+      - name: Persist CRM State & Reports
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
-          [ -f hunted_clients.csv ] && git add hunted_clients.csv
-          [ -f sent_clients.csv ] && git add sent_clients.csv
-          git commit -m "Log daily hunted and sent clients" || exit 0
+          for f in crm_state.db crm_state_backup.json hunted_clients.csv sent_clients.csv multichannel_action_queue.csv; do
+            [ -f "$f" ] && git add "$f"
+          done
+          git commit -m "Persist CRM state and acquisition logs" || exit 0
           git push
