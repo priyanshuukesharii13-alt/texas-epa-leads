@@ -1,344 +1,33 @@
 import os
-import re
 import csv
-import json
 import time
 import random
 import smtplib
 import pandas as pd
-import requests
-from bs4 import BeautifulSoup
-from urllib.parse import urlparse
-from datetime import datetime
+from datetime import datetime, timezone
 from email.mime.text import MIMEText
-import google.generativeai as genai
 
-try:
-    from ddgs import DDGS
-except ImportError:
-    from duckduckgo_search import DDGS
+from crm_engine import CRMEngine, HARD_MAX_DAILY_LIMIT
+from country_calendar import evaluate_outreach_window, next_business_days_utc
+from channel_researcher import discover_qualified_prospects, is_clean_message
+from reply_monitor import monitor_inbox
 
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GMAIL_USER = os.environ.get("GMAIL_USER", "").strip()
 GMAIL_APP_PASSWORD = os.environ.get("GMAIL_APP_PASSWORD", "").strip()
+OWNER_NOTIFY_EMAIL = os.environ.get("OWNER_NOTIFY_EMAIL", "kesharimrpriyanshu@gmail.com").strip()
 
-if not all([GEMINI_API_KEY, GMAIL_USER, GMAIL_APP_PASSWORD]):
-    raise ValueError("Missing secrets: GEMINI_API_KEY, GMAIL_USER, or GMAIL_APP_PASSWORD")
-
-genai.configure(api_key=GEMINI_API_KEY)
-
-HUNTED_FILE = "hunted_clients.csv"
-SENT_FILE = "sent_clients.csv"
 LEADS_FILE = "texas_epa_leads.csv"
-MAX_EMAILS_PER_DAY = 6
-
-SEARCH_QUERIES = [
-    '"environmental consulting" Houston TX contact',
-    '"EHS consulting" Dallas TX contact',
-    '"TCEQ" "EPA" environmental consulting Austin TX',
-    '"environmental compliance" San Antonio TX contact',
-    '"environmental consulting" Fort Worth TX contact',
-    '"air permitting" environmental consultant Texas',
-    '"stormwater" SWPPP environmental consulting Texas',
-    '"environmental consulting" Corpus Christi TX',
-    '"environmental consulting" Midland Odessa TX',
-    '"environmental engineering" Beaumont TX',
-    '"EHS compliance" El Paso TX',
-    '"hazardous waste" environmental consultant Texas',
-    '"industrial hygiene" EHS consulting Texas',
-    '"spcc" environmental compliance consulting Texas'
-]
-
-BLACKLIST_DOMAINS = {
-    "aecom.com", "jacobs.com", "terracon.com", "swca.com", "trccompanies.com",
-    "anteagroup.com", "erm.com", "arcadis.com", "stantec.com", "wsp.com",
-    "tetratech.com", "hdrinc.com", "burnsmcd.com", "bv.com", "woodplc.com",
-    "linkedin.com", "yelp.com", "yellowpages.com", "bbb.org", "zoominfo.com",
-    "dnb.com", "mapquest.com", "expertise.com", "clutch.co", "glassdoor.com",
-    "indeed.com", "facebook.com", "instagram.com", "twitter.com", "x.com",
-    "wikipedia.org", "google.com", "bing.com", "yahoo.com", "stormcon.com",
-    "brightskyenv.com", "esepartners.com", "rsbenv.com",
-    "sscienvironmental.com", "precisionehs.com",
-    "environeerconsulting.com", "rangerenv.com"
-}
-
-JUNK_EMAIL_PREFIXES = (
-    "noreply", "no-reply", "jobs", "careers", "hr", "accommodations",
-    "privacy", "legal", "billing", "accounts", "webmaster", "admin",
-    "support@wix", "sentry", "example", "sales@"
-)
-
-SKIP_TITLE_WORDS = ("internship", "internships", "job", "career", "conference", "magazine", "university", "college")
+HUNTED_CSV = "hunted_clients.csv"
+SENT_CSV = "sent_clients.csv"
+MULTICHANNEL_QUEUE_CSV = "multichannel_action_queue.csv"
 
 
-def get_known_domains():
-    known = set()
-    for fname in (HUNTED_FILE, SENT_FILE):
-        if os.path.exists(fname):
-            with open(fname, "r", encoding="utf-8") as f:
-                for row in csv.DictReader(f):
-                    d = row.get("Domain") or row.get("domain") or ""
-                    if d:
-                        known.add(d.lower().strip())
-    return known
+def send_email_smtp(to_email: str, subject: str, body: str) -> None:
+    if not GMAIL_USER or not GMAIL_APP_PASSWORD:
+        raise ValueError("Missing GMAIL_USER or GMAIL_APP_PASSWORD secret")
 
-
-def save_new_client(firm_name, domain, email, specialty):
-    file_exists = os.path.exists(HUNTED_FILE)
-    fieldnames = ["Date", "Firm_Name", "Domain", "Email", "Specialty", "Status"]
-    with open(HUNTED_FILE, "a", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=fieldnames)
-        if not file_exists:
-            writer.writeheader()
-        writer.writerow({
-            "Date": datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC"),
-            "Firm_Name": firm_name,
-            "Domain": domain,
-            "Email": email,
-            "Specialty": specialty,
-            "Status": "Pending"
-        })
-
-
-def log_sent_history(firm_name, domain, email, subject):
-    file_exists = os.path.exists(SENT_FILE)
-    with open(SENT_FILE, "a", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=["Date", "Firm_Name", "Domain", "Email", "Subject"])
-        if not file_exists:
-            writer.writeheader()
-        writer.writerow({
-            "Date": datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC"),
-            "Firm_Name": firm_name,
-            "Domain": domain,
-            "Email": email,
-            "Subject": subject
-        })
-
-
-def get_domain(url):
-    return urlparse(url).netloc.lower().replace("www.", "")
-
-
-def is_valid_boutique_site(url, title=""):
-    domain = get_domain(url)
-    if not domain or "." not in domain:
-        return False
-    if domain.endswith((".gov", ".edu", ".org")):
-        return False
-    if any(blocked in domain for blocked in BLACKLIST_DOMAINS):
-        return False
-    if any(bad_word in title.lower() for bad_word in SKIP_TITLE_WORDS):
-        return False
-    return True
-
-
-def search_web(query):
-    urls = []
-    try:
-        with DDGS() as ddgs:
-            for r in ddgs.text(query, max_results=10):
-                if r.get("href"):
-                    urls.append((r["href"], r.get("title", "")))
-    except Exception:
-        pass
-
-    if not urls:
-        try:
-            headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-            resp = requests.get("https://www.bing.com/search", params={"q": query}, headers=headers, timeout=10)
-            soup = BeautifulSoup(resp.text, "html.parser")
-            for li in soup.select("li.b_algo h2 a"):
-                href = li.get("href", "")
-                if href.startswith("http"):
-                    urls.append((href, li.get_text(strip=True)))
-        except Exception:
-            pass
-    return urls
-
-
-def extract_email_and_info(base_url):
-    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-    emails_found = set()
-    specialty = ""
-
-    parsed = urlparse(base_url)
-    root_url = f"{parsed.scheme}://{parsed.netloc}"
-    pages = [base_url, f"{root_url}/contact", f"{root_url}/contact-us", f"{root_url}/about", f"{root_url}/team"]
-
-    for page_url in pages:
-        try:
-            resp = requests.get(page_url, headers=headers, timeout=8)
-            if resp.status_code != 200:
-                continue
-            soup = BeautifulSoup(resp.text, "html.parser")
-
-            if not specialty:
-                title = soup.title.string.strip() if soup.title and soup.title.string else ""
-                meta = soup.find("meta", attrs={"name": "description"})
-                desc = meta["content"].strip() if meta and meta.get("content") else ""
-                specialty = f"{title} - {desc}"[:250]
-
-            for a in soup.find_all("a", href=True):
-                if a["href"].startswith("mailto:"):
-                    emails_found.add(a["href"].replace("mailto:", "").split("?")[0].strip())
-
-            raw_emails = re.findall(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", soup.get_text(" "))
-            for e in raw_emails:
-                emails_found.add(e.strip())
-        except Exception:
-            continue
-
-    domain = get_domain(base_url)
-    domain_root = domain.split(".")[0]
-    valid_emails = []
-    for e in emails_found:
-        e_low = e.lower()
-        if e_low.endswith((".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp")):
-            continue
-        if e_low.startswith(JUNK_EMAIL_PREFIXES):
-            continue
-        if domain_root in e_low:
-            valid_emails.append(e)
-
-    valid_emails.sort(key=lambda x: 1 if x.lower().startswith(("info@", "contact@", "office@", "support@")) else 0)
-    return (valid_emails[0] if valid_emails else None), specialty
-
-
-def clean_firm_name(raw_title, domain):
-    title = raw_title.split("|")[0].split("-")[0].strip()
-    if len(title) <= 4 or title.lower() in ("home", "contact", "contact us", "about", "about us"):
-        return domain.split(".")[0].replace("-", " ").title()
-    return title
-
-
-def hunt_new_clients(target_new=8):
-    known_domains = get_known_domains()
-    random.shuffle(SEARCH_QUERIES)
-    found_count = 0
-
-    for query in SEARCH_QUERIES:
-        if found_count >= target_new:
-            break
-        print(f"[Client Hunter] Searching: {query}")
-        results = search_web(query)
-        time.sleep(2)
-
-        for url, raw_title in results:
-            if found_count >= target_new:
-                break
-            domain = get_domain(url)
-            if not is_valid_boutique_site(url, raw_title) or domain in known_domains:
-                continue
-
-            email, specialty = extract_email_and_info(url)
-            if not email:
-                continue
-
-            firm_name = clean_firm_name(raw_title, domain)
-            save_new_client(firm_name, domain, email, specialty)
-            known_domains.add(domain)
-            found_count += 1
-            print(f"[Client Hunter] Saved ({found_count}/{target_new}): {firm_name} -> {email}")
-
-    print(f"[Client Hunter] Total new clients added: {found_count}")
-    return found_count
-
-
-def is_clean_email(subject, body):
-    """Firewall: AI rough-work, links, markdown ya broken text ko bhejne se rokega."""
-    if not subject or not body:
-        return False
-
-    forbidden = [
-        "draft 1", "draft 2", "word count", "final polish", "selection 1",
-        "subject:", "body:", "reviewing", "self-correction", "checklist",
-        "double-checking", "thinking", "http://", "https://", "www.",
-        "[", "]", "<", ">", "*"
-    ]
-    combined = (subject + " " + body).lower()
-    if any(bad in combined for bad in forbidden):
-        return False
-
-    words = body.split()
-    if len(words) < 25 or len(words) > 85:
-        return False
-
-    if "priyanshu" not in body.lower():
-        return False
-
-    return True
-
-
-def write_attractive_email(firm_name, specialty, recipient_email, leads_context):
-    prefix = recipient_email.split("@")[0].lower()
-    is_personal = prefix not in ("info", "contact", "office", "support", "hello", "inquiries", "houstonsupport")
-    greeting = f"Hi {prefix.capitalize()}," if is_personal else "Hi Team,"
-
-    prompt = f"""
-Write a short, peer-to-peer B2B cold email from Priyanshu to a boutique Texas environmental consulting firm.
-
-Target Firm: {firm_name}
-Firm Focus: {specialty}
-Greeting: {greeting}
-
-This week's real Texas EPA enforcement targets:
-{leads_context}
-
-Rules:
-1. Pick 2 real Texas facilities/companies from the list above and name them clearly.
-2. Mention {firm_name} naturally in the first sentence.
-3. No links, no URLs, no markdown asterisks, no buzzwords.
-4. Keep the email body between 45 and 70 words (3 short paragraphs).
-5. End with: "Mind if I send over this week's full list of 15+ TX enforcement targets with contacts?"
-6. Sign off exactly as:
-Best,
-Priyanshu
-
-Return ONLY valid JSON with two keys: "subject" and "body".
-"""
-    for model_name in ("gemini-3.5-flash-lite", "gemma-4-26b-a4b-it"):
-        try:
-            gen_config = {"temperature": 0.3}
-            if "gemini" in model_name:
-                gen_config["response_mime_type"] = "application/json"
-
-            model = genai.GenerativeModel(model_name, generation_config=gen_config)
-            response = model.generate_content(prompt)
-
-            clean_parts = []
-            if getattr(response, "candidates", None):
-                for candidate in response.candidates:
-                    content = getattr(candidate, "content", None)
-                    for part in getattr(content, "parts", []):
-                        if getattr(part, "thought", False):
-                            continue
-                        text_val = getattr(part, "text", None)
-                        if text_val:
-                            clean_parts.append(text_val)
-
-            raw_text = "".join(clean_parts).strip() if clean_parts else getattr(response, "text", "").strip()
-            json_match = re.search(r"\{.*\}", raw_text, re.DOTALL)
-            if not json_match:
-                continue
-
-            data = json.loads(json_match.group(0))
-            subject = str(data.get("subject", "")).strip()
-            body = str(data.get("body", "")).strip()
-
-            if is_clean_email(subject, body):
-                return subject, body
-            else:
-                print(f"Firewall blocked imperfect draft from {model_name} for {firm_name}.")
-        except Exception as e:
-            print(f"Model {model_name} error for {firm_name}: {e}")
-            continue
-
-    return "", ""
-
-
-def send_email(to_email, subject, body):
     if "brevosend.com" in GMAIL_USER.lower():
-        sender_email = "kesharimrpriyanshu@gmail.com"
+        sender_email = OWNER_NOTIFY_EMAIL
         msg = MIMEText(body, "plain", "utf-8")
         msg["Subject"] = subject
         msg["From"] = f"Priyanshu <{sender_email}>"
@@ -359,72 +48,332 @@ def send_email(to_email, subject, body):
             server.sendmail(GMAIL_USER, [to_email], msg.as_string())
 
 
-def main():
+def notify_owner(subject: str, message: str) -> None:
+    print(f"[ALERT] {subject}: {message}")
+    if GMAIL_USER and GMAIL_APP_PASSWORD and OWNER_NOTIFY_EMAIL:
+        try:
+            send_email_smtp(OWNER_NOTIFY_EMAIL, subject, message)
+        except Exception as e:
+            print(f"[ALERT] Owner email notification failed: {e}")
+
+
+def export_csv_views(crm: CRMEngine) -> None:
+    """Exports clean CSV views from SQLite so GitHub UI stays easy to inspect."""
+    conn = crm._connect()
+    try:
+        companies = [dict(r) for r in conn.execute("SELECT * FROM companies ORDER BY quality_score DESC").fetchall()]
+        outreach = [dict(r) for r in conn.execute("SELECT * FROM outreach_history ORDER BY id DESC").fetchall()]
+    finally:
+        conn.close()
+
+    if companies:
+        with open(HUNTED_CSV, "w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(
+                f,
+                fieldnames=[
+                    "Firm_Name", "Domain", "Country", "Timezone", "Quality_Score",
+                    "Primary_Channel", "Channel_Value", "Contact_Person", "Status", "Next_Eligible_UTC",
+                ],
+            )
+            writer.writeheader()
+            for c in companies:
+                writer.writerow(
+                    {
+                        "Firm_Name": c["firm_name"],
+                        "Domain": c["domain"],
+                        "Country": c["country_code"],
+                        "Timezone": c["timezone"],
+                        "Quality_Score": c["quality_score"],
+                        "Primary_Channel": c["primary_channel"],
+                        "Channel_Value": c["channel_value"],
+                        "Contact_Person": c["contact_person"],
+                        "Status": c["status"],
+                        "Next_Eligible_UTC": c["next_eligible_utc"],
+                    }
+                )
+
+        # Human-review queue for non-email channels (Contact Form, LinkedIn, Phone)
+        non_email = [
+            c for c in companies if c["primary_channel"] in ("contact_form", "linkedin", "phone", "other_public")
+        ]
+        if non_email:
+            with open(MULTICHANNEL_QUEUE_CSV, "w", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(
+                    f,
+                    fieldnames=[
+                        "Firm_Name", "Domain", "Country", "Channel", "Target_URL_Or_Phone",
+                        "Contact_Person", "Suitability_Rationale", "Prepared_Message", "Alt_Script", "Status",
+                    ],
+                )
+                writer.writeheader()
+                for c in non_email:
+                    writer.writerow(
+                        {
+                            "Firm_Name": c["firm_name"],
+                            "Domain": c["domain"],
+                            "Country": c["country_code"],
+                            "Channel": c["primary_channel"],
+                            "Target_URL_Or_Phone": c["channel_value"],
+                            "Contact_Person": c["contact_person"],
+                            "Suitability_Rationale": c["suitability_explanation"],
+                            "Prepared_Message": c["personalized_message"],
+                            "Alt_Script": c["alt_channel_script"],
+                            "Status": c["status"],
+                        }
+                    )
+
+    if outreach:
+        with open(SENT_CSV, "w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(
+                f,
+                fieldnames=["Sent_At_UTC", "Company_UID", "Step", "Channel", "Subject", "Delivery_Status"],
+            )
+            writer.writeheader()
+            for o in outreach:
+                writer.writerow(
+                    {
+                        "Sent_At_UTC": o["sent_at_utc"],
+                        "Company_UID": o["company_uid"],
+                        "Step": o["step_number"],
+                        "Channel": o["channel"],
+                        "Subject": o["subject"],
+                        "Delivery_Status": o["delivery_status"],
+                    }
+                )
+
+
+def process_due_followups(crm: CRMEngine) -> int:
+    """Executes same-channel Day-4 follow-ups when due and within local business hours."""
+    now_utc = datetime.now(timezone.utc)
+    now_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+    conn = crm._connect()
+    try:
+        due = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT fs.id AS fu_id, fs.company_uid, fs.step_number, fs.channel,
+                       c.firm_name, c.country_code, c.timezone, c.channel_value,
+                       c.personalized_subject, c.followup_message, c.alt_channel_script, c.status
+                FROM followup_schedule fs
+                JOIN companies c ON fs.company_uid = c.company_uid
+                WHERE fs.status = 'PENDING' AND fs.scheduled_for_utc <= ?;
+                """,
+                (now_iso,),
+            ).fetchall()
+        ]
+    finally:
+        conn.close()
+
+    sent_followups = 0
+    for item in due:
+        uid = item["company_uid"]
+        if crm.is_opted_out(uid) or item["status"] in ("REPLIED", "OPTED_OUT", "CONFIRMED_CLIENT"):
+            continue
+
+        window = evaluate_outreach_window(item["country_code"], item["timezone"], now_utc=now_utc)
+        if not window["eligible_now"]:
+            continue
+
+        channel = item["channel"]
+        if channel == "email" and item["followup_message"]:
+            subj = f"Re: {item['personalized_subject']}"
+            body = item["followup_message"]
+            if not is_clean_message(subj, body):
+                continue
+            try:
+                send_email_smtp(item["channel_value"], subj, body)
+                crm.record_outreach_attempt(
+                    company_uid=uid,
+                    local_date=window["local_date"],
+                    step_number=item["step_number"],
+                    channel="email",
+                    subject=subj,
+                    message_body=body,
+                    delivery_status="SENT_FOLLOWUP_EMAIL",
+                )
+                db = crm._connect()
+                try:
+                    db.execute("UPDATE followup_schedule SET status = 'SENT' WHERE id = ?;", (item["fu_id"],))
+                finally:
+                    db.close()
+                sent_followups += 1
+                time.sleep(random.randint(45, 70))
+            except Exception as e:
+                print(f"[Follow-up] Failed for {uid}: {e}")
+        else:
+            # Non-email follow-ups are queued for human execution (never unauthorized automation)
+            db = crm._connect()
+            try:
+                db.execute("UPDATE followup_schedule SET status = 'QUEUED_HUMAN_ACTION' WHERE id = ?;", (item["fu_id"],))
+            finally:
+                db.close()
+
+    return sent_followups
+
+
+def main() -> None:
+    crm = CRMEngine()
+
+    # 1. Always monitor replies, opt-outs & existing client support threads first
+    inbox_stats = monitor_inbox(crm)
+    print(f"[Reply Monitor] {inbox_stats}")
+
+    # 2. Check global client thresholds (40-client auto-pause & 50-client hard stop)
+    threshold_event = crm.evaluate_client_thresholds()
+    if threshold_event == "TARGET REACHED":
+        notify_owner(
+            "TARGET REACHED: 50 Confirmed Clients",
+            "TARGET REACHED. New client acquisition and pending outreach are permanently stopped until explicit authorization.",
+        )
+    elif threshold_event == "PAUSED_AT_40":
+        notify_owner(
+            "AUTOMATIC PAUSE: 40 Confirmed Clients Reached",
+            "Acquisition paused at 40 confirmed clients. All CRM records preserved. Waiting for manual instruction.",
+        )
+
+    allowed, status_reason = crm.can_acquire_new_prospects()
+    if not allowed:
+        print(f"[Acquisition Halted] {status_reason}")
+        export_csv_views(crm)
+        return
+
+    # 3. Process due follow-ups for already-contacted prospects
+    followups_sent = process_due_followups(crm)
+    print(f"[Follow-ups] Sent {followups_sent} due follow-up(s).")
+
+    # 4. Load regulatory intelligence leads context
     if not os.path.exists(LEADS_FILE):
-        print("texas_epa_leads.csv not found.")
+        print(f"{LEADS_FILE} not found.")
+        export_csv_views(crm)
         return
 
     leads_df = pd.read_csv(LEADS_FILE)
     if leads_df.empty:
-        print("texas_epa_leads.csv is empty.")
+        print(f"{LEADS_FILE} is empty.")
+        export_csv_views(crm)
         return
 
     rows = leads_df.head(8).to_dict(orient="records")
-    leads_context = "\n".join([
-        " | ".join([str(v).strip() for v in r.values() if str(v).strip() and str(v).lower() != "nan"][:4])
-        for r in rows
-    ])
+    leads_context = "\n".join(
+        [
+            " | ".join([str(v).strip() for v in r.values() if str(v).strip() and str(v).lower() != "nan"][:4])
+            for r in rows
+        ]
+    )
 
-    pending_count = 0
-    if os.path.exists(HUNTED_FILE):
-        df_check = pd.read_csv(HUNTED_FILE)
-        pending_count = len(df_check[df_check["Status"] == "Pending"])
+    state = crm.get_state()
+    effective_daily_limit = min(int(state["daily_limit"]), HARD_MAX_DAILY_LIMIT)
 
-    if pending_count < MAX_EMAILS_PER_DAY:
-        print(f"Pending clients ({pending_count}) less than {MAX_EMAILS_PER_DAY}. Hunting new clients...")
-        hunt_new_clients(target_new=8)
+    # 5. Discover new high-quality prospects if qualified backlog is low
+    conn = crm._connect()
+    try:
+        known_domains = {r["domain"] for r in conn.execute("SELECT domain FROM companies").fetchall()}
+        queued_count = conn.execute(
+            "SELECT COUNT(*) FROM companies WHERE status IN ('QUALIFIED', 'SCHEDULED')"
+        ).fetchone()[0]
+    finally:
+        conn.close()
 
-    if not os.path.exists(HUNTED_FILE):
-        print("No hunted_clients.csv found.")
-        return
+    if queued_count < effective_daily_limit:
+        new_prospects = discover_qualified_prospects(
+            known_domains=known_domains,
+            leads_context=leads_context,
+            target_pool_size=effective_daily_limit + 4,
+        )
+        for p in new_prospects:
+            crm.upsert_qualified_company(p)
 
-    hunted_df = pd.read_csv(HUNTED_FILE)
-    sent_today = 0
+    # 6. Execute today's multi-channel outreach strictly within local business hours & daily limit
+    conn = crm._connect()
+    try:
+        candidates = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT * FROM companies
+                WHERE status IN ('QUALIFIED', 'SCHEDULED')
+                ORDER BY quality_score DESC, created_at ASC;
+                """
+            ).fetchall()
+        ]
+    finally:
+        conn.close()
 
-    for idx, row in hunted_df.iterrows():
-        if sent_today >= MAX_EMAILS_PER_DAY:
+    now_utc = datetime.now(timezone.utc)
+    engaged_today = 0
+
+    for comp in candidates:
+        uid = comp["company_uid"]
+        if crm.is_opted_out(uid) or crm.is_confirmed_client(uid):
+            continue
+
+        window = evaluate_outreach_window(comp["country_code"], comp["timezone"], now_utc=now_utc)
+        local_date = window["local_date"]
+
+        # Enforce unique-company daily limit across ALL channels combined
+        if crm.get_daily_company_count(local_date) >= effective_daily_limit:
+            print(f"[Daily Limit] Reached {effective_daily_limit} unique companies for local date {local_date}.")
             break
-        if str(row.get("Status", "")).strip() != "Pending":
+
+        if not window["eligible_now"]:
+            db = crm._connect()
+            try:
+                db.execute(
+                    "UPDATE companies SET status = 'SCHEDULED', next_eligible_utc = ?, updated_at = ? WHERE company_uid = ?;",
+                    (window["next_eligible_utc"], crm._now_utc(), uid),
+                )
+            finally:
+                db.close()
+            print(f"[Postponed] {comp['firm_name']} ({comp['country_code']}) -> {window['reason']}")
             continue
 
-        domain = str(row["Domain"]).lower().strip()
-        raw_firm = str(row["Firm_Name"])
-        email = str(row["Email"]).strip()
-        specialty = str(row.get("Specialty", ""))
+        channel = comp["primary_channel"]
+        fu_day4_utc = next_business_days_utc(comp["country_code"], comp["timezone"], 4, now_utc)
+        fu_day9_utc = next_business_days_utc(comp["country_code"], comp["timezone"], 9, now_utc)
 
-        if any(blocked in domain for blocked in BLACKLIST_DOMAINS) or any(w in raw_firm.lower() for w in SKIP_TITLE_WORDS):
-            hunted_df.at[idx, "Status"] = "Skipped"
-            hunted_df.to_csv(HUNTED_FILE, index=False)
-            continue
+        if channel == "email":
+            subj = comp["personalized_subject"]
+            body = comp["personalized_message"]
+            if not is_clean_message(subj, body):
+                continue
+            try:
+                send_email_smtp(comp["channel_value"], subj, body)
+                ok, _ = crm.record_outreach_attempt(
+                    company_uid=uid,
+                    local_date=local_date,
+                    step_number=1,
+                    channel="email",
+                    subject=subj,
+                    message_body=body,
+                    delivery_status=f"SENT_EMAIL_TO_{comp['channel_value']}",
+                    followup_schedules=[(2, "email", fu_day4_utc)],
+                )
+                if ok:
+                    engaged_today += 1
+                    print(f"[{engaged_today}/{effective_daily_limit}] Email sent to {comp['firm_name']} ({comp['channel_value']})")
+                    time.sleep(random.randint(50, 80))
+            except Exception as e:
+                print(f"[Email Failed] {comp['firm_name']}: {e}")
+        else:
+            # Compliant multi-channel handling: never automate unauthorized LinkedIn/form/phone blasts;
+            # count toward the unified daily prospect cap and queue for human execution.
+            ok, _ = crm.record_outreach_attempt(
+                company_uid=uid,
+                local_date=local_date,
+                step_number=1,
+                channel=channel,
+                subject=comp["personalized_subject"],
+                message_body=comp["personalized_message"],
+                delivery_status=f"QUEUED_HUMAN_{channel.upper()}",
+                followup_schedules=[(2, channel, fu_day4_utc)],
+            )
+            if ok:
+                engaged_today += 1
+                print(f"[{engaged_today}/{effective_daily_limit}] Queued {channel} outreach for {comp['firm_name']}")
 
-        firm_name = clean_firm_name(raw_firm, domain)
-        subject, body = write_attractive_email(firm_name, specialty, email, leads_context)
-        if not subject or not body:
-            continue
-
-        try:
-            send_email(email, subject, body)
-            hunted_df.at[idx, "Firm_Name"] = firm_name
-            hunted_df.at[idx, "Status"] = f"Sent ({datetime.utcnow().strftime('%Y-%m-%d')})"
-            hunted_df.to_csv(HUNTED_FILE, index=False)
-            log_sent_history(firm_name, domain, email, subject)
-            sent_today += 1
-            print(f"[{sent_today}/{MAX_EMAILS_PER_DAY}] Clean email sent to {firm_name} ({email})")
-            time.sleep(random.randint(50, 80))
-        except Exception as e:
-            print(f"Failed sending to {email}: {e}")
-
-    print(f"Daily mailer finished. Total clean emails sent today: {sent_today}")
+    export_csv_views(crm)
+    print(f"[Run Complete] Unique companies engaged this run: {engaged_today}")
 
 
 if __name__ == "__main__":
