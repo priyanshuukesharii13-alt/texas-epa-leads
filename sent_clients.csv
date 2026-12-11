@@ -1,24 +1,11 @@
-Date,Firm_Name,Domain,Email,Subject
-2026-12-05 17:27 UTC,EHS Consulting Dallas,isienvironmental.com,feedback@isienvironmental.com,Texas EPA enforcement targets
-2026-12-05 17:28 UTC,Safety Consulting in Dallas,provisioehs.com,Larry.Parker@provisioehs.com,Texas environmental enforcement targets
-2026-12-05 17:32 UTC,Reed & Associates Environmental Consulting,reedenv.com,info@reedenv.com,Texas SWPPP enforcement targets
-2026-12-05 17:33 UTC,Hillcountrystormwater,hillcountrystormwater.com,hillcountrystormwaterllc@gmail.com,Texas EPA enforcement targets
-2026-12-05 17:34 UTC,Stormcon,stormcon.us,info@stormcon.us,Texas EPA enforcement targets
-2026-12-05 17:35 UTC,environmental and hazardous materials consulting services ...,bes-corp.com,info@bes-corp.com,Texas EPA enforcement targets
-2026-12-07 13:57 UTC,Texas SWPPP & Stormwater Compliance Services,projexiv.com,info@projexiv.com,Texas stormwater enforcement targets in your area
-2026-12-07 13:58 UTC,Texas Hazardous Waste Expert Witnesses,jurispro.com,registration@jurispro.com,Texas EPA enforcement targets
-2026-12-07 14:00 UTC,Environmental Consulting & Industrial Hygiene in Texas,citadelehs.com,info@citadelehs.com,Texas EPA enforcement targets near you
-2026-12-07 14:01 UTC,Houston EHS Services,tesconsult.com,info@tesconsult.com,Texas environmental enforcement targets
-2026-12-07 14:02 UTC,Environmental Consultants in Midland,peaceenvironmental.com,support@peaceenvironmental.com,Texas EPA enforcement targets for your Midland clients
-2026-12-07 14:03 UTC,AEI — Adams Environmental,adamsenvironmental.com,dyelacic@adamsenvironmental.com,Texas EPA enforcement targets
-2026-12-08 13:50 UTC,Engineering Excellence Driven by Ownership,lja.com,lja@LJA.com,Texas EPA enforcement targets
-2026-12-08 13:52 UTC,Atlas: Environmental and Infrastructure,oneatlas.com,contact@oneatlas.com,Texas EPA enforcement targets near your projects
-2026-12-08 13:53 UTC,El Paso Safety,elpasosafety.com,elpasosafety.inc@gmail.com,Texas EPA enforcement targets near you
-2026-12-08 13:54 UTC,EHS Compliance Services (EHSCSI),ehscsi.com,info@ehscsi.com,Texas EPA enforcement targets
-2026-12-09 14:24 UTC,New Age Environmental,naeconsultants.com,nadia@naeconsultants.com,Texas enforcement targets near you
-2026-12-09 14:25 UTC,"Environmental Consulting, Environmental Compliance",eppersonenvironmental.com,chuck@eppersonenvironmental.com,Texas environmental enforcement targets
-2026-12-09 14:26 UTC,"Environmental Consultants Houston, TX",eci-env.com,info@eci-env.com,Texas EPA enforcement targets near Houston
-2026-12-09 14:28 UTC,Latitudes Environmental,latitudesenvironmental.com,info@latitudesenvironmental.com,Texas EPA enforcement targets
-2026-12-09 14:31 UTC,Red Arc Environmental — Hazardous Waste Disposal Texas,redarcenv.com,info@redarcenv.com,Texas EPA enforcement targets near you
-2026-12-09 14:32 UTC,Hazardous Waste Compliance Consultant Houston,terralunaenv.com,terralunaenv@outlook.com,Texas EPA enforcement targets
-2026-12-10 14:34 UTC,Environmental Consulting Fort Worth,ericonsulting.com,kevin@ericonsulting.com,Texas EPA enforcement targets near you
+Sent_At_UTC,Company_UID,Step,Channel,Subject,Delivery_Status
+2026-12-11T15:51:08Z,bes-corp.com,1,email,TCEQ enforcement leads for Texas manufacturers,SENT_EMAIL_TO_info@bes-corp.Com
+2026-12-11T15:51:07Z,laenvironmental.com,1,contact_form,Texas environmental enforcement leads for Larson,QUEUED_HUMAN_CONTACT_FORM
+2026-12-11T15:49:59Z,peaceenvironmental.com,1,email,Permian Basin environmental enforcement updates,SENT_EMAIL_TO_support@peaceenvironmental.com
+2026-12-11T15:48:59Z,adamsenvironmental.com,1,email,Texas environmental enforcement leads for AEI,SENT_EMAIL_TO_deylacic@adamsenvironmental.com
+2026-12-11T15:47:57Z,reedenv.com,1,email,Texas SWPPP enforcement leads for your team,SENT_EMAIL_TO_info@reedenv.com
+2026-12-11T15:46:57Z,hillcountrystormwater.com,1,email,Texas stormwater enforcement intelligence,SENT_EMAIL_TO_hillcountrystormwaterllc@gmail.com
+2026-12-11T15:46:03Z,terralunaenv.com,1,email,Texas industrial stormwater enforcement leads,SENT_EMAIL_TO_Info@terralunaenv.com
+2026-12-11T15:46:02Z,complianceresourcesinc.com,1,contact_form,Texas stormwater enforcement leads for CRI,QUEUED_HUMAN_CONTACT_FORM
+2026-12-11T15:46:02Z,sureswppp.com,1,contact_form,TCEQ enforcement leads in Dallas and Justin,QUEUED_HUMAN_CONTACT_FORM
+2026-12-11T15:46:02Z,bwiseenvironmental.com,1,contact_form,Texas stormwater enforcement intelligence,QUEUED_HUMAN_CONTACT_FORM

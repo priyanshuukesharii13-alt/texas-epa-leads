@@ -1,5 +1,5 @@
 {
-  "exported_at_utc": "2026-12-11T13:52:03Z",
+  "exported_at_utc": "2026-12-11T15:51:08Z",
   "system_state": {
     "id": 1,
     "campaign_state": "ACTIVE",
@@ -34,10 +34,10 @@
       "personalized_message": "Hi Team,\n\nI noticed your work managing over 350 active construction sites across Texas with a strong focus on SWPPP compliance and erosion control.\n\nKeeping ahead of regulatory enforcement is critical for protecting those active project portfolios from sudden stop-work orders or costly state citations.\n\nWe recently flagged active regulatory enforcement actions at locations like 11 Stemmons Industrial Center in Dallas and 14278 Old Corpus Christi Rd in Elmendorf.\n\nMind if I send over this week's full list of 15+ TX enforcement targets with contacts?\n\nBest,\nPriyanshu\n\nReply STOP to opt out.",
       "followup_message": "Hi Team,\n\nFollowing up on my previous note regarding active Texas stormwater compliance enforcement. Sites like 11 Stemmons Industrial Center in Dallas and 14278 Old Corpus Christi Rd in Elmendorf highlight where timely intervention adds immediate value.\n\nBest,\nPriyanshu\n\nReply STOP to opt out.",
       "alt_channel_script": "Hi Team, I track active Texas environmental enforcement actions impacting construction sites like 11 Stemmons Industrial Center and 14278 Old Corpus Christi Rd. Would it be helpful to review our weekly regulatory targets to support your 350+ active projects? Best, Priyanshu",
-      "status": "SCHEDULED",
+      "status": "CONTACTED",
       "next_eligible_utc": "2026-12-11T14:30:00Z",
       "created_at": "2026-12-11T13:52:03Z",
-      "updated_at": "2026-12-11T13:52:03Z"
+      "updated_at": "2026-12-11T15:46:02Z"
     },
     {
       "company_uid": "sureswppp.com",
@@ -61,10 +61,10 @@
       "personalized_message": "Hi Team,\n\nI noticed your active role in managing TCEQ stormwater compliance and SWPPP filings for operators throughout Texas.\n\nWe are tracking fresh environmental enforcement activity this week for facilities such as South Central Water Company in Justin and 11 Stemmons Industrial Center in Dallas.\n\nMind if I send over this week's full list of 15+ TX enforcement targets with contacts?\n\nBest,\nPriyanshu\nReply STOP to opt out.",
       "followup_message": "Hi Team, following up on my previous note regarding active environmental enforcement targets in Texas. Properties like South Central Water Company and 11 Stemmons Industrial Center currently require immediate stormwater oversight. Mind if I send over this week's full list of 15+ TX enforcement targets with contacts?\n\nBest,\nPriyanshu\nReply STOP to opt out.",
       "alt_channel_script": "Hi Team, I noticed your extensive TCEQ compliance and SWPPP inspection work across Texas. We track active environmental enforcement actions statewide, including recent activity at South Central Water Company in Justin. Would you be open to reviewing this week's verified enforcement intelligence? Best, Priyanshu\nReply STOP to opt out.",
-      "status": "SCHEDULED",
+      "status": "CONTACTED",
       "next_eligible_utc": "2026-12-11T14:30:00Z",
       "created_at": "2026-12-11T13:52:03Z",
-      "updated_at": "2026-12-11T13:52:03Z"
+      "updated_at": "2026-12-11T15:46:02Z"
     },
     {
       "company_uid": "complianceresourcesinc.com",
@@ -88,10 +88,10 @@
       "personalized_message": "Hi Team,\n\nI noticed your team handles stormwater compliance and permitting for construction projects throughout Texas. Tracking active regulatory enforcement actions early can be quite resource-intensive for your consulting practice.\n\nWe are currently tracking active notices and violations across several regional sites, including South Central Water Company in Justin and 11 Stemmons Industrial Center in Dallas.\n\nMind if I send over this week's full list of 15+ TX enforcement targets with contacts?\n\nBest,\nPriyanshu\nReply STOP to opt out.",
       "followup_message": "Hi Team,\n\nJust following up regarding the active stormwater enforcement intelligence for projects like South Central Water Company in Justin and 11 Stemmons Industrial Center in Dallas. Having early access helps your team reach out before competitors do.\n\nMind if I send over this week's full list of 15+ TX enforcement targets with contacts?\n\nBest,\nPriyanshu\nReply STOP to opt out.",
       "alt_channel_script": "",
-      "status": "SCHEDULED",
+      "status": "CONTACTED",
       "next_eligible_utc": "2026-12-11T14:30:00Z",
       "created_at": "2026-12-11T13:52:03Z",
-      "updated_at": "2026-12-11T13:52:03Z"
+      "updated_at": "2026-12-11T15:46:02Z"
     },
     {
       "company_uid": "terralunaenv.com",
@@ -115,10 +115,10 @@
       "personalized_message": "Hi Team,\n\nI noticed TerraLuna is helping Texas facilities navigate upcoming TCEQ MSGP permit renewals and stormwater compliance.\n\nTo support your outreach, our weekly intelligence feed has tracked active regulatory targets in your service area, including South Central Water Company in Justin and 11 Stemmons Industrial Center in Dallas.\n\nMind if I send over this week's full list of 15+ TX enforcement targets with contacts?\n\nBest,\nPriyanshu\nReply STOP to opt out.",
       "followup_message": "Hi Team,\n\nFollowing up on my previous note regarding active Texas regulatory targets like South Central Water Company and 11 Stemmons Industrial Center.\n\nMind if I send over this week's full list of 15+ TX enforcement targets with contacts?\n\nBest,\nPriyanshu\nReply STOP to opt out.",
       "alt_channel_script": "Hi Team, I saw TerraLuna's proactive work on the 2026 MSGP permit renewals. We track active Texas environmental enforcement leads like South Central Water Company in Justin. Mind if I share this week's verified facility list? Best, Priyanshu",
-      "status": "SCHEDULED",
+      "status": "CONTACTED",
       "next_eligible_utc": "2026-12-11T14:30:00Z",
       "created_at": "2026-12-11T13:52:03Z",
-      "updated_at": "2026-12-11T13:52:03Z"
+      "updated_at": "2026-12-11T15:46:03Z"
     },
     {
       "company_uid": "hillcountrystormwater.com",
@@ -142,10 +142,10 @@
       "personalized_message": "Hi Hillcountrystormwaterllc,\n\nI noticed your active footprint managing SWPPP and environmental compliance for industrial and commercial sites across Texas.\n\nKeeping up with active state enforcement dockets like South Central Water Company in Justin and 11 Stemmons Industrial Center in Dallas takes hours of manual research.\n\nMind if I send over this week's full list of 15+ TX enforcement targets with contacts?\n\nBest,\nPriyanshu\nReply STOP to opt out.",
       "followup_message": "Hi Hillcountrystormwaterllc,\n\nJust following up on my previous note regarding active Texas environmental enforcement dockets. Tracking sites like South Central Water Company in Justin and 11 Stemmons Industrial Center in Dallas can directly expand your billable SWPPP consulting pipeline.\n\nBest,\nPriyanshu\nReply STOP to opt out.",
       "alt_channel_script": "Hi Hillcountrystormwaterllc, I track verified Texas environmental enforcement actions across industrial sites like South Central Water Company and 11 Stemmons Industrial Center. Would you be open to receiving this week's verified enforcement targets for your SWPPP practice? Best, Priyanshu",
-      "status": "SCHEDULED",
+      "status": "CONTACTED",
       "next_eligible_utc": "2026-12-11T14:30:00Z",
       "created_at": "2026-12-11T13:52:03Z",
-      "updated_at": "2026-12-11T13:52:03Z"
+      "updated_at": "2026-12-11T15:46:57Z"
     },
     {
       "company_uid": "reedenv.com",
@@ -169,10 +169,10 @@
       "personalized_message": "Hi Team,\n\nI noticed your focus on Texas SWPPP development and TCEQ compliance across DFW, Houston, and Austin. Tracking active environmental enforcement targets in the field is likely a constant operational effort for your inspectors.\n\nWe currently track verified enforcement and compliance activity for sites like SOUTH CENTRAL WATER COMPANY in Justin and 11 STEMMONS INDUSTRIAL CENTER in Dallas.\n\nMind if I send over this week's full list of 15+ TX enforcement targets with contacts?\n\nBest,\nPriyanshu\n\nReply STOP to opt out.",
       "followup_message": "Hi Team,\n\nFollowing up on my previous note regarding active Texas compliance targets like SOUTH CENTRAL WATER COMPANY and 11 STEMMONS INDUSTRIAL CENTER. Providing your team with these pre-qualified enforcement locations could streamline your regional outreach.\n\nBest,\nPriyanshu\n\nReply STOP to opt out.",
       "alt_channel_script": "Hi, I noticed Reed & Associates handles critical Texas SWPPP and TCEQ compliance projects. I share a weekly enforcement intelligence feed highlighting active sites requiring environmental oversight in DFW and beyond. Would it be helpful to review this week's leads?",
-      "status": "SCHEDULED",
+      "status": "CONTACTED",
       "next_eligible_utc": "2026-12-11T14:30:00Z",
       "created_at": "2026-12-11T13:52:03Z",
-      "updated_at": "2026-12-11T13:52:03Z"
+      "updated_at": "2026-12-11T15:47:57Z"
     },
     {
       "company_uid": "adamsenvironmental.com",
@@ -196,10 +196,10 @@
       "personalized_message": "Hi Deylacic,\n\nNoticed AEI's continued work managing environmental compliance and permitting across Texas projects.\n\nWe are tracking recent environmental enforcement activity impacting facilities like South Central Water Company in Justin and 11 Stemmons Industrial Center in Dallas.\n\nMind if I send over this week's full list of 15+ TX enforcement targets with contacts?\n\nBest,\nPriyanshu\n\nReply STOP to opt out.",
       "followup_message": "Hi Deylacic, following up on my previous note regarding active environmental enforcement targets near Justin and Dallas. These fresh compliance leads align well with AEI's permitting expertise. Mind if I send over this week's full list of 15+ TX enforcement targets with contacts?\n\nBest,\nPriyanshu\n\nReply STOP to opt out.",
       "alt_channel_script": "Hi Deylacic, I shared a note regarding recent Texas environmental enforcement actions impacting regional facilities like South Central Water Company. Would love to connect and share this week's verified enforcement targets for AEI's consulting team. Best, Priyanshu. Reply STOP to opt out.",
-      "status": "SCHEDULED",
+      "status": "CONTACTED",
       "next_eligible_utc": "2026-12-11T14:30:00Z",
       "created_at": "2026-12-11T13:52:03Z",
-      "updated_at": "2026-12-11T13:52:03Z"
+      "updated_at": "2026-12-11T15:48:59Z"
     },
     {
       "company_uid": "peaceenvironmental.com",
@@ -223,10 +223,10 @@
       "personalized_message": "Hi Team,\n\nWe track active regulatory enforcement filings across Texas to help EHS consultants stay ahead of regional compliance risks before citations escalate.\n\nOur latest intelligence sweep highlights active proceedings near facilities like SOUTH CENTRAL WATER COMPANY in Justin and 11 STEMMONS INDUSTRIAL CENTER in Dallas.\n\nMind if I send over this week's full list of 15+ TX enforcement targets with contacts?\n\nBest,\nPriyanshu\n\nReply STOP to opt out.",
       "followup_message": "Hi Team, following up regarding the recent environmental enforcement actions noted at SOUTH CENTRAL WATER COMPANY and 11 STEMMONS INDUSTRIAL CENTER. Having early visibility into these filings helps protect regional operations. Mind if I send over this week's full intelligence feed?\n\nBest,\nPriyanshu\n\nReply STOP to opt out.",
       "alt_channel_script": "Hi Team, noticed your strong EHS footprint across the Permian Basin. We compile verified weekly TCEQ and EPA enforcement alerts for Texas environmental consultants, covering active cases like SOUTH CENTRAL WATER COMPANY and 11 STEMMONS INDUSTRIAL CENTER. Would you be open to seeing this week's feed?",
-      "status": "SCHEDULED",
+      "status": "CONTACTED",
       "next_eligible_utc": "2026-12-11T14:30:00Z",
       "created_at": "2026-12-11T13:52:03Z",
-      "updated_at": "2026-12-11T13:52:03Z"
+      "updated_at": "2026-12-11T15:49:59Z"
     },
     {
       "company_uid": "laenvironmental.com",
@@ -250,10 +250,10 @@
       "personalized_message": "Hi Team,\n\nI noticed your active remediation work in Texas and thought you might benefit from our latest regulatory intelligence. We are currently tracking active enforcement cases near South Central Water Company in Justin and the Energy Sector Roadway Construction project in Van Horn.\n\nThese sites require immediate environmental assessment and consulting support to resolve active compliance violations.\n\nMind if I send over this week's full list of 15+ TX enforcement targets with contacts?\n\nBest,\nPriyanshu\nReply STOP to opt out.",
       "followup_message": "Hi Team,\n\nFollowing up on my previous note regarding active environmental enforcement targets near South Central Water Company in Justin and the Energy Sector Roadway Construction project in Van Horn. Are these sites aligned with your current remediation pipeline?\n\nBest,\nPriyanshu\nReply STOP to opt out.",
       "alt_channel_script": "Hi Team, I tried reaching out via your website regarding active Texas environmental enforcement leads like South Central Water Company and the Van Horn roadway project. Let me know the best person to share this week's compliance intel with.",
-      "status": "SCHEDULED",
+      "status": "CONTACTED",
       "next_eligible_utc": "2026-12-11T14:30:00Z",
       "created_at": "2026-12-11T13:52:03Z",
-      "updated_at": "2026-12-11T13:52:03Z"
+      "updated_at": "2026-12-11T15:51:07Z"
     },
     {
       "company_uid": "bes-corp.com",
@@ -277,10 +277,10 @@
       "personalized_message": "Hi Team,\n\nNoticed your work helping Texas manufacturers navigate complex TCEQ and EPA regulations.\n\nWe are tracking fresh regulatory enforcement activity at facilities like South Central Water Company in Justin and 11 Stemmons Industrial Center in Dallas.\n\nMind if I send over this week's full list of 15+ TX enforcement targets with contacts?\n\nBest,\nPriyanshu\n\nReply STOP to opt out.",
       "followup_message": "Hi Team,\n\nFollowing up on my previous note regarding active TCEQ enforcement targets across Texas, including South Central Water Company and 11 Stemmons Industrial Center. These facility updates could support your current outreach efforts.\n\nBest,\nPriyanshu\n\nReply STOP to opt out.",
       "alt_channel_script": "Hi Russell, noticed your team at Berg Compliance Solutions handles TCEQ and EPA permits for Texas manufacturers. We track active state enforcement actions weekly, including recent notices near Justin and Dallas. Would you be open to reviewing our latest compliance lead list?",
-      "status": "SCHEDULED",
+      "status": "CONTACTED",
       "next_eligible_utc": "2026-12-11T14:30:00Z",
       "created_at": "2026-12-11T13:52:03Z",
-      "updated_at": "2026-12-11T13:52:03Z"
+      "updated_at": "2026-12-11T15:51:08Z"
     },
     {
       "company_uid": "amerigo-env.com",
@@ -386,13 +386,266 @@
       "followup_message": "Hi Team, following up on my previous note regarding active Texas environmental dockets. With sites like South Central Water Company in Justin and 11 Stemmons Industrial Center facing scrutiny, having early intelligence helps secure client engagements faster. Mind if I send this week's full list?\n\nBest,\nPriyanshu\n\nReply STOP to opt out.",
       "alt_channel_script": "Hi Melissa, saw your work with Cypress Environmental Consulting. We track verified Texas environmental enforcement actions like recent dockets in Justin and Dallas to help consultants engage active prospects early. Mind if I send this week's full list over? Best, Priyanshu",
       "status": "SCHEDULED",
-      "next_eligible_utc": "2026-12-11T14:00:00Z",
+      "next_eligible_utc": "2026-12-11T14:30:00Z",
       "created_at": "2026-12-11T13:52:03Z",
       "updated_at": "2026-12-11T13:52:03Z"
     }
   ],
-  "daily_prospect_log": [],
-  "outreach_history": [],
-  "followup_schedule": [],
+  "daily_prospect_log": [
+    {
+      "local_date": "2026-12-11",
+      "company_uid": "bwiseenvironmental.com",
+      "channel_used": "contact_form",
+      "recorded_at_utc": "2026-12-11T15:46:02Z"
+    },
+    {
+      "local_date": "2026-12-11",
+      "company_uid": "sureswppp.com",
+      "channel_used": "contact_form",
+      "recorded_at_utc": "2026-12-11T15:46:02Z"
+    },
+    {
+      "local_date": "2026-12-11",
+      "company_uid": "complianceresourcesinc.com",
+      "channel_used": "contact_form",
+      "recorded_at_utc": "2026-12-11T15:46:02Z"
+    },
+    {
+      "local_date": "2026-12-11",
+      "company_uid": "terralunaenv.com",
+      "channel_used": "email",
+      "recorded_at_utc": "2026-12-11T15:46:03Z"
+    },
+    {
+      "local_date": "2026-12-11",
+      "company_uid": "hillcountrystormwater.com",
+      "channel_used": "email",
+      "recorded_at_utc": "2026-12-11T15:46:57Z"
+    },
+    {
+      "local_date": "2026-12-11",
+      "company_uid": "reedenv.com",
+      "channel_used": "email",
+      "recorded_at_utc": "2026-12-11T15:47:57Z"
+    },
+    {
+      "local_date": "2026-12-11",
+      "company_uid": "adamsenvironmental.com",
+      "channel_used": "email",
+      "recorded_at_utc": "2026-12-11T15:48:59Z"
+    },
+    {
+      "local_date": "2026-12-11",
+      "company_uid": "peaceenvironmental.com",
+      "channel_used": "email",
+      "recorded_at_utc": "2026-12-11T15:49:59Z"
+    },
+    {
+      "local_date": "2026-12-11",
+      "company_uid": "laenvironmental.com",
+      "channel_used": "contact_form",
+      "recorded_at_utc": "2026-12-11T15:51:07Z"
+    },
+    {
+      "local_date": "2026-12-11",
+      "company_uid": "bes-corp.com",
+      "channel_used": "email",
+      "recorded_at_utc": "2026-12-11T15:51:08Z"
+    }
+  ],
+  "outreach_history": [
+    {
+      "id": 1,
+      "company_uid": "bwiseenvironmental.com",
+      "step_number": 1,
+      "channel": "contact_form",
+      "subject": "Texas stormwater enforcement intelligence",
+      "message_body": "Hi Team,\n\nI noticed your work managing over 350 active construction sites across Texas with a strong focus on SWPPP compliance and erosion control.\n\nKeeping ahead of regulatory enforcement is critical for protecting those active project portfolios from sudden stop-work orders or costly state citations.\n\nWe recently flagged active regulatory enforcement actions at locations like 11 Stemmons Industrial Center in Dallas and 14278 Old Corpus Christi Rd in Elmendorf.\n\nMind if I send over this week's full list of 15+ TX enforcement targets with contacts?\n\nBest,\nPriyanshu\n\nReply STOP to opt out.",
+      "delivery_status": "QUEUED_HUMAN_CONTACT_FORM",
+      "sent_at_utc": "2026-12-11T15:46:02Z"
+    },
+    {
+      "id": 2,
+      "company_uid": "sureswppp.com",
+      "step_number": 1,
+      "channel": "contact_form",
+      "subject": "TCEQ enforcement leads in Dallas and Justin",
+      "message_body": "Hi Team,\n\nI noticed your active role in managing TCEQ stormwater compliance and SWPPP filings for operators throughout Texas.\n\nWe are tracking fresh environmental enforcement activity this week for facilities such as South Central Water Company in Justin and 11 Stemmons Industrial Center in Dallas.\n\nMind if I send over this week's full list of 15+ TX enforcement targets with contacts?\n\nBest,\nPriyanshu\nReply STOP to opt out.",
+      "delivery_status": "QUEUED_HUMAN_CONTACT_FORM",
+      "sent_at_utc": "2026-12-11T15:46:02Z"
+    },
+    {
+      "id": 3,
+      "company_uid": "complianceresourcesinc.com",
+      "step_number": 1,
+      "channel": "contact_form",
+      "subject": "Texas stormwater enforcement leads for CRI",
+      "message_body": "Hi Team,\n\nI noticed your team handles stormwater compliance and permitting for construction projects throughout Texas. Tracking active regulatory enforcement actions early can be quite resource-intensive for your consulting practice.\n\nWe are currently tracking active notices and violations across several regional sites, including South Central Water Company in Justin and 11 Stemmons Industrial Center in Dallas.\n\nMind if I send over this week's full list of 15+ TX enforcement targets with contacts?\n\nBest,\nPriyanshu\nReply STOP to opt out.",
+      "delivery_status": "QUEUED_HUMAN_CONTACT_FORM",
+      "sent_at_utc": "2026-12-11T15:46:02Z"
+    },
+    {
+      "id": 4,
+      "company_uid": "terralunaenv.com",
+      "step_number": 1,
+      "channel": "email",
+      "subject": "Texas industrial stormwater enforcement leads",
+      "message_body": "Hi Team,\n\nI noticed TerraLuna is helping Texas facilities navigate upcoming TCEQ MSGP permit renewals and stormwater compliance.\n\nTo support your outreach, our weekly intelligence feed has tracked active regulatory targets in your service area, including South Central Water Company in Justin and 11 Stemmons Industrial Center in Dallas.\n\nMind if I send over this week's full list of 15+ TX enforcement targets with contacts?\n\nBest,\nPriyanshu\nReply STOP to opt out.",
+      "delivery_status": "SENT_EMAIL_TO_Info@terralunaenv.com",
+      "sent_at_utc": "2026-12-11T15:46:03Z"
+    },
+    {
+      "id": 5,
+      "company_uid": "hillcountrystormwater.com",
+      "step_number": 1,
+      "channel": "email",
+      "subject": "Texas stormwater enforcement intelligence",
+      "message_body": "Hi Hillcountrystormwaterllc,\n\nI noticed your active footprint managing SWPPP and environmental compliance for industrial and commercial sites across Texas.\n\nKeeping up with active state enforcement dockets like South Central Water Company in Justin and 11 Stemmons Industrial Center in Dallas takes hours of manual research.\n\nMind if I send over this week's full list of 15+ TX enforcement targets with contacts?\n\nBest,\nPriyanshu\nReply STOP to opt out.",
+      "delivery_status": "SENT_EMAIL_TO_hillcountrystormwaterllc@gmail.com",
+      "sent_at_utc": "2026-12-11T15:46:57Z"
+    },
+    {
+      "id": 6,
+      "company_uid": "reedenv.com",
+      "step_number": 1,
+      "channel": "email",
+      "subject": "Texas SWPPP enforcement leads for your team",
+      "message_body": "Hi Team,\n\nI noticed your focus on Texas SWPPP development and TCEQ compliance across DFW, Houston, and Austin. Tracking active environmental enforcement targets in the field is likely a constant operational effort for your inspectors.\n\nWe currently track verified enforcement and compliance activity for sites like SOUTH CENTRAL WATER COMPANY in Justin and 11 STEMMONS INDUSTRIAL CENTER in Dallas.\n\nMind if I send over this week's full list of 15+ TX enforcement targets with contacts?\n\nBest,\nPriyanshu\n\nReply STOP to opt out.",
+      "delivery_status": "SENT_EMAIL_TO_info@reedenv.com",
+      "sent_at_utc": "2026-12-11T15:47:57Z"
+    },
+    {
+      "id": 7,
+      "company_uid": "adamsenvironmental.com",
+      "step_number": 1,
+      "channel": "email",
+      "subject": "Texas environmental enforcement leads for AEI",
+      "message_body": "Hi Deylacic,\n\nNoticed AEI's continued work managing environmental compliance and permitting across Texas projects.\n\nWe are tracking recent environmental enforcement activity impacting facilities like South Central Water Company in Justin and 11 Stemmons Industrial Center in Dallas.\n\nMind if I send over this week's full list of 15+ TX enforcement targets with contacts?\n\nBest,\nPriyanshu\n\nReply STOP to opt out.",
+      "delivery_status": "SENT_EMAIL_TO_deylacic@adamsenvironmental.com",
+      "sent_at_utc": "2026-12-11T15:48:59Z"
+    },
+    {
+      "id": 8,
+      "company_uid": "peaceenvironmental.com",
+      "step_number": 1,
+      "channel": "email",
+      "subject": "Permian Basin environmental enforcement updates",
+      "message_body": "Hi Team,\n\nWe track active regulatory enforcement filings across Texas to help EHS consultants stay ahead of regional compliance risks before citations escalate.\n\nOur latest intelligence sweep highlights active proceedings near facilities like SOUTH CENTRAL WATER COMPANY in Justin and 11 STEMMONS INDUSTRIAL CENTER in Dallas.\n\nMind if I send over this week's full list of 15+ TX enforcement targets with contacts?\n\nBest,\nPriyanshu\n\nReply STOP to opt out.",
+      "delivery_status": "SENT_EMAIL_TO_support@peaceenvironmental.com",
+      "sent_at_utc": "2026-12-11T15:49:59Z"
+    },
+    {
+      "id": 9,
+      "company_uid": "laenvironmental.com",
+      "step_number": 1,
+      "channel": "contact_form",
+      "subject": "Texas environmental enforcement leads for Larson",
+      "message_body": "Hi Team,\n\nI noticed your active remediation work in Texas and thought you might benefit from our latest regulatory intelligence. We are currently tracking active enforcement cases near South Central Water Company in Justin and the Energy Sector Roadway Construction project in Van Horn.\n\nThese sites require immediate environmental assessment and consulting support to resolve active compliance violations.\n\nMind if I send over this week's full list of 15+ TX enforcement targets with contacts?\n\nBest,\nPriyanshu\nReply STOP to opt out.",
+      "delivery_status": "QUEUED_HUMAN_CONTACT_FORM",
+      "sent_at_utc": "2026-12-11T15:51:07Z"
+    },
+    {
+      "id": 10,
+      "company_uid": "bes-corp.com",
+      "step_number": 1,
+      "channel": "email",
+      "subject": "TCEQ enforcement leads for Texas manufacturers",
+      "message_body": "Hi Team,\n\nNoticed your work helping Texas manufacturers navigate complex TCEQ and EPA regulations.\n\nWe are tracking fresh regulatory enforcement activity at facilities like South Central Water Company in Justin and 11 Stemmons Industrial Center in Dallas.\n\nMind if I send over this week's full list of 15+ TX enforcement targets with contacts?\n\nBest,\nPriyanshu\n\nReply STOP to opt out.",
+      "delivery_status": "SENT_EMAIL_TO_info@bes-corp.Com",
+      "sent_at_utc": "2026-12-11T15:51:08Z"
+    }
+  ],
+  "followup_schedule": [
+    {
+      "id": 1,
+      "company_uid": "bwiseenvironmental.com",
+      "step_number": 2,
+      "channel": "contact_form",
+      "scheduled_for_utc": "2026-12-17T15:30:00Z",
+      "status": "PENDING",
+      "created_at_utc": "2026-12-11T15:46:02Z"
+    },
+    {
+      "id": 2,
+      "company_uid": "sureswppp.com",
+      "step_number": 2,
+      "channel": "contact_form",
+      "scheduled_for_utc": "2026-12-17T15:30:00Z",
+      "status": "PENDING",
+      "created_at_utc": "2026-12-11T15:46:02Z"
+    },
+    {
+      "id": 3,
+      "company_uid": "complianceresourcesinc.com",
+      "step_number": 2,
+      "channel": "contact_form",
+      "scheduled_for_utc": "2026-12-17T15:30:00Z",
+      "status": "PENDING",
+      "created_at_utc": "2026-12-11T15:46:02Z"
+    },
+    {
+      "id": 4,
+      "company_uid": "terralunaenv.com",
+      "step_number": 2,
+      "channel": "email",
+      "scheduled_for_utc": "2026-12-17T15:30:00Z",
+      "status": "PENDING",
+      "created_at_utc": "2026-12-11T15:46:03Z"
+    },
+    {
+      "id": 5,
+      "company_uid": "hillcountrystormwater.com",
+      "step_number": 2,
+      "channel": "email",
+      "scheduled_for_utc": "2026-12-17T15:30:00Z",
+      "status": "PENDING",
+      "created_at_utc": "2026-12-11T15:46:57Z"
+    },
+    {
+      "id": 6,
+      "company_uid": "reedenv.com",
+      "step_number": 2,
+      "channel": "email",
+      "scheduled_for_utc": "2026-12-17T15:30:00Z",
+      "status": "PENDING",
+      "created_at_utc": "2026-12-11T15:47:57Z"
+    },
+    {
+      "id": 7,
+      "company_uid": "adamsenvironmental.com",
+      "step_number": 2,
+      "channel": "email",
+      "scheduled_for_utc": "2026-12-17T15:30:00Z",
+      "status": "PENDING",
+      "created_at_utc": "2026-12-11T15:48:59Z"
+    },
+    {
+      "id": 8,
+      "company_uid": "peaceenvironmental.com",
+      "step_number": 2,
+      "channel": "email",
+      "scheduled_for_utc": "2026-12-17T15:30:00Z",
+      "status": "PENDING",
+      "created_at_utc": "2026-12-11T15:49:59Z"
+    },
+    {
+      "id": 9,
+      "company_uid": "laenvironmental.com",
+      "step_number": 2,
+      "channel": "contact_form",
+      "scheduled_for_utc": "2026-12-17T15:30:00Z",
+      "status": "PENDING",
+      "created_at_utc": "2026-12-11T15:51:07Z"
+    },
+    {
+      "id": 10,
+      "company_uid": "bes-corp.com",
+      "step_number": 2,
+      "channel": "email",
+      "scheduled_for_utc": "2026-12-17T15:30:00Z",
+      "status": "PENDING",
+      "created_at_utc": "2026-12-11T15:51:08Z"
+    }
+  ],
   "replies": []
 }
