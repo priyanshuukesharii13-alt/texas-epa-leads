@@ -3,3 +3,4 @@ pandas
 google-generativeai
 ddgs
 beautifulsoup4
+holidays
