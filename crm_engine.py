@@ -41,7 +41,7 @@ class CRMEngine:
     def _init_db(self) -> None:
         conn = self._connect()
         try:
-            conn.execute("BEGIN IMMEDIATE;")
+            # executescript manages its own implicit commit in Python sqlite3
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS system_state (
@@ -156,6 +156,7 @@ class CRMEngine:
                 """
             )
             now = self._now_utc()
+            conn.execute("BEGIN IMMEDIATE;")
             conn.execute(
                 """
                 INSERT OR IGNORE INTO system_state
@@ -164,9 +165,11 @@ class CRMEngine:
                 """,
                 (DEFAULT_DAILY_LIMIT, DEFAULT_PAUSE_THRESHOLD, DEFAULT_HARD_TARGET, now),
             )
-            conn.execute("COMMIT;")
+            if conn.in_transaction:
+                conn.execute("COMMIT;")
         except Exception:
-            conn.execute("ROLLBACK;")
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
             raise
         finally:
             conn.close()
@@ -296,9 +299,11 @@ class CRMEngine:
                         fu["created_at_utc"],
                     ),
                 )
-            conn.execute("COMMIT;")
+            if conn.in_transaction:
+                conn.execute("COMMIT;")
         except Exception:
-            conn.execute("ROLLBACK;")
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
             raise
         finally:
             conn.close()
@@ -374,9 +379,11 @@ class CRMEngine:
                 "UPDATE followup_schedule SET status = 'CANCELLED_OPT_OUT' WHERE company_uid = ? AND status = 'PENDING';",
                 (uid,),
             )
-            conn.execute("COMMIT;")
+            if conn.in_transaction:
+                conn.execute("COMMIT;")
         except Exception:
-            conn.execute("ROLLBACK;")
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
             raise
         finally:
             conn.close()
@@ -464,9 +471,11 @@ class CRMEngine:
                 )
                 triggered_event = "PAUSED_AT_40"
 
-            conn.execute("COMMIT;")
+            if conn.in_transaction:
+                conn.execute("COMMIT;")
         except Exception:
-            conn.execute("ROLLBACK;")
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
             raise
         finally:
             conn.close()
@@ -494,7 +503,8 @@ class CRMEngine:
                 "SELECT 1 FROM confirmed_clients WHERE company_uid = ?", (uid,)
             ).fetchone()
             if existing:
-                conn.execute("COMMIT;")
+                if conn.in_transaction:
+                    conn.execute("COMMIT;")
                 return False, f"Company {uid} is already counted as a confirmed client.", None
 
             conn.execute(
@@ -513,9 +523,11 @@ class CRMEngine:
                 "UPDATE followup_schedule SET status = 'COMPLETED_CONVERTED' WHERE company_uid = ? AND status = 'PENDING';",
                 (uid,),
             )
-            conn.execute("COMMIT;")
+            if conn.in_transaction:
+                conn.execute("COMMIT;")
         except Exception:
-            conn.execute("ROLLBACK;")
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
             raise
         finally:
             conn.close()
@@ -541,7 +553,8 @@ class CRMEngine:
             conn.execute("BEGIN IMMEDIATE;")
             existing = conn.execute("SELECT status FROM companies WHERE company_uid = ?", (uid,)).fetchone()
             if existing:
-                conn.execute("COMMIT;")
+                if conn.in_transaction:
+                    conn.execute("COMMIT;")
                 return False
 
             conn.execute(
@@ -583,9 +596,11 @@ class CRMEngine:
                     now,
                 ),
             )
-            conn.execute("COMMIT;")
+            if conn.in_transaction:
+                conn.execute("COMMIT;")
         except Exception:
-            conn.execute("ROLLBACK;")
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
             raise
         finally:
             conn.close()
@@ -626,7 +641,8 @@ class CRMEngine:
                     (local_date,),
                 ).fetchone()[0]
                 if today_count >= effective_limit:
-                    conn.execute("ROLLBACK;")
+                    if conn.in_transaction:
+                        conn.execute("ROLLBACK;")
                     return False, f"Daily unique company limit ({effective_limit}) reached for {local_date}."
 
                 conn.execute(
@@ -668,9 +684,11 @@ class CRMEngine:
                         (uid, f_step, f_channel, f_utc, now),
                     )
 
-            conn.execute("COMMIT;")
+            if conn.in_transaction:
+                conn.execute("COMMIT;")
         except Exception:
-            conn.execute("ROLLBACK;")
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
             raise
         finally:
             conn.close()
@@ -685,7 +703,6 @@ class CRMEngine:
         cmd = " ".join(raw_command.strip().split()).upper()
         now = self._now_utc()
 
-        # Authenticate command
         expected = AUTH_TOKEN
         if not expected:
             self._log_command(cmd, False, "Rejected: COMMAND_AUTH_TOKEN not configured on server.", now)
@@ -705,7 +722,8 @@ class CRMEngine:
             conn.execute("BEGIN IMMEDIATE;")
 
             if cmd == "STATUS":
-                conn.execute("COMMIT;")
+                if conn.in_transaction:
+                    conn.execute("COMMIT;")
                 banner = "TARGET REACHED | " if confirmed >= hard_target or st["campaign_state"] == "HARD_STOP_50" else ""
                 msg = (
                     f"{banner}State: {st['campaign_state']} | "
@@ -727,7 +745,8 @@ class CRMEngine:
                     """,
                     (now,),
                 )
-                conn.execute("COMMIT;")
+                if conn.in_transaction:
+                    conn.execute("COMMIT;")
                 self.export_backup()
                 msg = "Acquisition paused immediately. Existing CRM records preserved."
                 self._log_command(cmd, True, msg, now)
@@ -749,7 +768,8 @@ class CRMEngine:
                     "UPDATE companies SET status = 'CANCELLED_MANUAL', updated_at = ? WHERE status IN ('QUALIFIED', 'SCHEDULED');",
                     (now,),
                 )
-                conn.execute("COMMIT;")
+                if conn.in_transaction:
+                    conn.execute("COMMIT;")
                 self.export_backup()
                 msg = "All pending acquisition campaigns and follow-ups stopped."
                 self._log_command(cmd, True, msg, now)
@@ -757,7 +777,8 @@ class CRMEngine:
 
             if cmd in ("START ACQUISITION", "RESUME ACQUISITION"):
                 if confirmed >= hard_target and not explicit_authorization:
-                    conn.execute("COMMIT;")
+                    if conn.in_transaction:
+                        conn.execute("COMMIT;")
                     msg = (
                         f"TARGET REACHED ({confirmed}/{hard_target}). "
                         "Explicit authorization required (pass authorize=True or increase target)."
@@ -766,7 +787,8 @@ class CRMEngine:
                     return False, msg
 
                 if confirmed >= pause_threshold and confirmed < hard_target and not explicit_authorization:
-                    conn.execute("COMMIT;")
+                    if conn.in_transaction:
+                        conn.execute("COMMIT;")
                     msg = (
                         f"Safety hold at {confirmed}/{pause_threshold} confirmed clients. "
                         "Explicit authorization required to resume past pause threshold."
@@ -782,7 +804,8 @@ class CRMEngine:
                     """,
                     (f"Authorized {cmd}", now),
                 )
-                conn.execute("COMMIT;")
+                if conn.in_transaction:
+                    conn.execute("COMMIT;")
                 self.export_backup()
                 msg = f"Acquisition resumed (State: ACTIVE, Confirmed: {confirmed}/{hard_target})."
                 self._log_command(cmd, True, msg, now)
@@ -792,7 +815,8 @@ class CRMEngine:
             if m_limit:
                 requested = int(m_limit.group(1))
                 if requested < 1 or requested > HARD_MAX_DAILY_LIMIT:
-                    conn.execute("COMMIT;")
+                    if conn.in_transaction:
+                        conn.execute("COMMIT;")
                     msg = f"Rejected: Daily limit must be between 1 and {HARD_MAX_DAILY_LIMIT} (requested {requested})."
                     self._log_command(cmd, True, msg, now)
                     return False, msg
@@ -805,7 +829,8 @@ class CRMEngine:
                     """,
                     (requested, f"Daily limit set to {requested}", now),
                 )
-                conn.execute("COMMIT;")
+                if conn.in_transaction:
+                    conn.execute("COMMIT;")
                 self.export_backup()
                 msg = f"Daily unique-company limit updated to {requested} (Hard max: {HARD_MAX_DAILY_LIMIT})."
                 self._log_command(cmd, True, msg, now)
@@ -815,7 +840,8 @@ class CRMEngine:
             if m_target:
                 new_target = int(m_target.group(1))
                 if new_target < 1:
-                    conn.execute("COMMIT;")
+                    if conn.in_transaction:
+                        conn.execute("COMMIT;")
                     msg = "Rejected: Client target must be at least 1."
                     self._log_command(cmd, True, msg, now)
                     return False, msg
@@ -829,19 +855,22 @@ class CRMEngine:
                     """,
                     (new_target, new_pause, f"Client target set to {new_target}", now),
                 )
-                conn.execute("COMMIT;")
+                if conn.in_transaction:
+                    conn.execute("COMMIT;")
                 self.evaluate_client_thresholds()
                 self.export_backup()
                 msg = f"Confirmed-client target updated to {new_target} (Auto-pause at {new_pause})."
                 self._log_command(cmd, True, msg, now)
                 return True, msg
 
-            conn.execute("COMMIT;")
+            if conn.in_transaction:
+                conn.execute("COMMIT;")
             msg = f"Unknown command: {cmd}"
             self._log_command(cmd, True, msg, now)
             return False, msg
         except Exception:
-            conn.execute("ROLLBACK;")
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
             raise
         finally:
             conn.close()
