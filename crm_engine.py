@@ -1,0 +1,860 @@
+import os
+import re
+import json
+import hmac
+import sqlite3
+from datetime import datetime, timezone
+from typing import Optional, Dict, Any, List, Tuple
+
+DB_FILE = os.environ.get("CRM_DB_FILE", "crm_state.db")
+BACKUP_FILE = os.environ.get("CRM_BACKUP_FILE", "crm_state_backup.json")
+AUTH_TOKEN = os.environ.get("COMMAND_AUTH_TOKEN", "").strip()
+
+DEFAULT_DAILY_LIMIT = 10
+HARD_MAX_DAILY_LIMIT = 15
+DEFAULT_PAUSE_THRESHOLD = 40
+DEFAULT_HARD_TARGET = 50
+
+VALID_STATES = {
+    "ACTIVE",
+    "PAUSED_MANUAL",
+    "PAUSED_TARGET_40",
+    "STOPPED_ALL",
+    "HARD_STOP_50",
+}
+
+
+class CRMEngine:
+    def __init__(self, db_path: str = DB_FILE, backup_path: str = BACKUP_FILE):
+        self.db_path = db_path
+        self.backup_path = backup_path
+        self._init_db()
+        self._restore_if_empty()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.db_path, timeout=30.0, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA foreign_keys=ON;")
+        return conn
+
+    def _init_db(self) -> None:
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS system_state (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    campaign_state TEXT NOT NULL DEFAULT 'ACTIVE',
+                    daily_limit INTEGER NOT NULL DEFAULT 10,
+                    pause_threshold INTEGER NOT NULL DEFAULT 40,
+                    hard_target INTEGER NOT NULL DEFAULT 50,
+                    last_reason TEXT DEFAULT '',
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS companies (
+                    company_uid TEXT PRIMARY KEY,
+                    firm_name TEXT NOT NULL,
+                    domain TEXT NOT NULL UNIQUE,
+                    country_code TEXT DEFAULT 'US',
+                    timezone TEXT DEFAULT 'America/Chicago',
+                    business_hours TEXT DEFAULT '08:30-16:30',
+                    quality_score INTEGER DEFAULT 50,
+                    suitability_explanation TEXT DEFAULT '',
+                    operations_summary TEXT DEFAULT '',
+                    identified_problem TEXT DEFAULT '',
+                    service_match TEXT DEFAULT '',
+                    contact_person TEXT DEFAULT '',
+                    contact_role TEXT DEFAULT '',
+                    primary_channel TEXT DEFAULT 'email',
+                    channel_value TEXT DEFAULT '',
+                    available_channels_json TEXT DEFAULT '{}',
+                    outreach_strategy_json TEXT DEFAULT '{}',
+                    personalized_subject TEXT DEFAULT '',
+                    personalized_message TEXT DEFAULT '',
+                    followup_message TEXT DEFAULT '',
+                    alt_channel_script TEXT DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'QUALIFIED',
+                    next_eligible_utc TEXT DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS daily_prospect_log (
+                    local_date TEXT NOT NULL,
+                    company_uid TEXT NOT NULL,
+                    channel_used TEXT NOT NULL,
+                    recorded_at_utc TEXT NOT NULL,
+                    PRIMARY KEY (local_date, company_uid)
+                );
+
+                CREATE TABLE IF NOT EXISTS outreach_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    company_uid TEXT NOT NULL,
+                    step_number INTEGER NOT NULL,
+                    channel TEXT NOT NULL,
+                    subject TEXT DEFAULT '',
+                    message_body TEXT NOT NULL,
+                    delivery_status TEXT NOT NULL,
+                    sent_at_utc TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS channel_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    company_uid TEXT NOT NULL,
+                    channel TEXT NOT NULL,
+                    action_type TEXT NOT NULL,
+                    details TEXT DEFAULT '',
+                    created_at_utc TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS followup_schedule (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    company_uid TEXT NOT NULL,
+                    step_number INTEGER NOT NULL,
+                    channel TEXT NOT NULL,
+                    scheduled_for_utc TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'PENDING',
+                    created_at_utc TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS replies (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    company_uid TEXT DEFAULT '',
+                    sender_email TEXT NOT NULL,
+                    subject TEXT DEFAULT '',
+                    snippet TEXT DEFAULT '',
+                    classification TEXT NOT NULL,
+                    is_existing_client INTEGER NOT NULL DEFAULT 0,
+                    received_at_utc TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS opt_outs (
+                    identifier TEXT PRIMARY KEY,
+                    company_uid TEXT DEFAULT '',
+                    reason TEXT DEFAULT '',
+                    recorded_at_utc TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS confirmed_clients (
+                    company_uid TEXT PRIMARY KEY,
+                    firm_name TEXT NOT NULL,
+                    domain TEXT NOT NULL UNIQUE,
+                    agreement_reference TEXT NOT NULL,
+                    confirmed_at_utc TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS command_audit_log (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    command_text TEXT NOT NULL,
+                    authorized INTEGER NOT NULL,
+                    result_message TEXT NOT NULL,
+                    executed_at_utc TEXT NOT NULL
+                );
+                """
+            )
+            now = self._now_utc()
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO system_state
+                (id, campaign_state, daily_limit, pause_threshold, hard_target, last_reason, updated_at)
+                VALUES (1, 'ACTIVE', ?, ?, ?, 'Initialized', ?);
+                """,
+                (DEFAULT_DAILY_LIMIT, DEFAULT_PAUSE_THRESHOLD, DEFAULT_HARD_TARGET, now),
+            )
+            conn.execute("COMMIT;")
+        except Exception:
+            conn.execute("ROLLBACK;")
+            raise
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _now_utc() -> str:
+        return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    @staticmethod
+    def canonical_uid(domain_or_url: str) -> str:
+        clean = domain_or_url.strip().lower()
+        clean = re.sub(r"^https?://", "", clean)
+        clean = clean.split("/")[0].split("?")[0]
+        clean = re.sub(r"^www\.", "", clean)
+        return clean
+
+    def export_backup(self) -> None:
+        conn = self._connect()
+        try:
+            state = dict(conn.execute("SELECT * FROM system_state WHERE id = 1").fetchone())
+            confirmed = [dict(r) for r in conn.execute("SELECT * FROM confirmed_clients").fetchall()]
+            opt_outs = [dict(r) for r in conn.execute("SELECT * FROM opt_outs").fetchall()]
+            companies = [dict(r) for r in conn.execute("SELECT * FROM companies").fetchall()]
+            daily_log = [dict(r) for r in conn.execute("SELECT * FROM daily_prospect_log").fetchall()]
+            outreach = [dict(r) for r in conn.execute("SELECT * FROM outreach_history").fetchall()]
+            followups = [dict(r) for r in conn.execute("SELECT * FROM followup_schedule").fetchall()]
+            replies = [dict(r) for r in conn.execute("SELECT * FROM replies").fetchall()]
+
+            payload = {
+                "exported_at_utc": self._now_utc(),
+                "system_state": state,
+                "confirmed_clients": confirmed,
+                "opt_outs": opt_outs,
+                "companies": companies,
+                "daily_prospect_log": daily_log,
+                "outreach_history": outreach,
+                "followup_schedule": followups,
+                "replies": replies,
+            }
+            tmp_file = f"{self.backup_path}.tmp"
+            with open(tmp_file, "w", encoding="utf-8") as f:
+                json.dump(payload, f, indent=2, ensure_ascii=False)
+            os.replace(tmp_file, self.backup_path)
+        finally:
+            conn.close()
+
+    def _restore_if_empty(self) -> None:
+        if not os.path.exists(self.backup_path):
+            return
+        conn = self._connect()
+        try:
+            company_count = conn.execute("SELECT COUNT(*) FROM companies").fetchone()[0]
+            confirmed_count = conn.execute("SELECT COUNT(*) FROM confirmed_clients").fetchone()[0]
+            state_row = conn.execute("SELECT * FROM system_state WHERE id = 1").fetchone()
+            if company_count > 0 or confirmed_count > 0 or state_row["campaign_state"] != "ACTIVE":
+                return
+
+            with open(self.backup_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+
+            conn.execute("BEGIN IMMEDIATE;")
+            st = data.get("system_state", {})
+            if st:
+                conn.execute(
+                    """
+                    UPDATE system_state
+                    SET campaign_state = ?, daily_limit = ?, pause_threshold = ?,
+                        hard_target = ?, last_reason = ?, updated_at = ?
+                    WHERE id = 1;
+                    """,
+                    (
+                        st.get("campaign_state", "ACTIVE"),
+                        min(int(st.get("daily_limit", DEFAULT_DAILY_LIMIT)), HARD_MAX_DAILY_LIMIT),
+                        int(st.get("pause_threshold", DEFAULT_PAUSE_THRESHOLD)),
+                        int(st.get("hard_target", DEFAULT_HARD_TARGET)),
+                        st.get("last_reason", "Restored from backup"),
+                        st.get("updated_at", self._now_utc()),
+                    ),
+                )
+            for c in data.get("confirmed_clients", []):
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO confirmed_clients
+                    (company_uid, firm_name, domain, agreement_reference, confirmed_at_utc)
+                    VALUES (?, ?, ?, ?, ?);
+                    """,
+                    (c["company_uid"], c["firm_name"], c["domain"], c["agreement_reference"], c["confirmed_at_utc"]),
+                )
+            for o in data.get("opt_outs", []):
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO opt_outs (identifier, company_uid, reason, recorded_at_utc)
+                    VALUES (?, ?, ?, ?);
+                    """,
+                    (o["identifier"], o.get("company_uid", ""), o.get("reason", ""), o["recorded_at_utc"]),
+                )
+            for comp in data.get("companies", []):
+                cols = list(comp.keys())
+                placeholders = ", ".join(["?"] * len(cols))
+                conn.execute(
+                    f"INSERT OR IGNORE INTO companies ({', '.join(cols)}) VALUES ({placeholders});",
+                    [comp[k] for k in cols],
+                )
+            for d in data.get("daily_prospect_log", []):
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO daily_prospect_log
+                    (local_date, company_uid, channel_used, recorded_at_utc)
+                    VALUES (?, ?, ?, ?);
+                    """,
+                    (d["local_date"], d["company_uid"], d["channel_used"], d["recorded_at_utc"]),
+                )
+            for fu in data.get("followup_schedule", []):
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO followup_schedule
+                    (id, company_uid, step_number, channel, scheduled_for_utc, status, created_at_utc)
+                    VALUES (?, ?, ?, ?, ?, ?, ?);
+                    """,
+                    (
+                        fu["id"],
+                        fu["company_uid"],
+                        fu["step_number"],
+                        fu["channel"],
+                        fu["scheduled_for_utc"],
+                        fu["status"],
+                        fu["created_at_utc"],
+                    ),
+                )
+            conn.execute("COMMIT;")
+        except Exception:
+            conn.execute("ROLLBACK;")
+            raise
+        finally:
+            conn.close()
+
+    def get_state(self) -> Dict[str, Any]:
+        conn = self._connect()
+        try:
+            st = dict(conn.execute("SELECT * FROM system_state WHERE id = 1").fetchone())
+            st["confirmed_clients_count"] = conn.execute("SELECT COUNT(*) FROM confirmed_clients").fetchone()[0]
+            st["total_companies_tracked"] = conn.execute("SELECT COUNT(*) FROM companies").fetchone()[0]
+            st["pending_prospects"] = conn.execute(
+                "SELECT COUNT(*) FROM companies WHERE status IN ('QUALIFIED', 'SCHEDULED')"
+            ).fetchone()[0]
+            st["contacted_prospects"] = conn.execute(
+                "SELECT COUNT(*) FROM companies WHERE status = 'CONTACTED'"
+            ).fetchone()[0]
+            st["pending_followups"] = conn.execute(
+                "SELECT COUNT(*) FROM followup_schedule WHERE status = 'PENDING'"
+            ).fetchone()[0]
+            st["opt_out_count"] = conn.execute("SELECT COUNT(*) FROM opt_outs").fetchone()[0]
+            return st
+        finally:
+            conn.close()
+
+    def get_confirmed_count(self) -> int:
+        conn = self._connect()
+        try:
+            return conn.execute("SELECT COUNT(*) FROM confirmed_clients").fetchone()[0]
+        finally:
+            conn.close()
+
+    def is_confirmed_client(self, domain_or_email: str) -> bool:
+        uid = self.canonical_uid(domain_or_email.split("@")[-1])
+        conn = self._connect()
+        try:
+            row = conn.execute("SELECT 1 FROM confirmed_clients WHERE company_uid = ?", (uid,)).fetchone()
+            return row is not None
+        finally:
+            conn.close()
+
+    def is_opted_out(self, domain_or_email: str) -> bool:
+        val = domain_or_email.strip().lower()
+        uid = self.canonical_uid(val.split("@")[-1])
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT 1 FROM opt_outs WHERE identifier = ? OR identifier = ? OR company_uid = ?",
+                (val, uid, uid),
+            ).fetchone()
+            return row is not None
+        finally:
+            conn.close()
+
+    def record_opt_out(self, identifier: str, reason: str = "Opt-out requested") -> None:
+        clean_id = identifier.strip().lower()
+        uid = self.canonical_uid(clean_id.split("@")[-1])
+        now = self._now_utc()
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO opt_outs (identifier, company_uid, reason, recorded_at_utc)
+                VALUES (?, ?, ?, ?);
+                """,
+                (clean_id, uid, reason, now),
+            )
+            conn.execute(
+                "UPDATE companies SET status = 'OPTED_OUT', updated_at = ? WHERE company_uid = ?;",
+                (now, uid),
+            )
+            conn.execute(
+                "UPDATE followup_schedule SET status = 'CANCELLED_OPT_OUT' WHERE company_uid = ? AND status = 'PENDING';",
+                (uid,),
+            )
+            conn.execute("COMMIT;")
+        except Exception:
+            conn.execute("ROLLBACK;")
+            raise
+        finally:
+            conn.close()
+        self.export_backup()
+
+    def get_daily_company_count(self, local_date: str) -> int:
+        conn = self._connect()
+        try:
+            return conn.execute(
+                "SELECT COUNT(DISTINCT company_uid) FROM daily_prospect_log WHERE local_date = ?",
+                (local_date,),
+            ).fetchone()[0]
+        finally:
+            conn.close()
+
+    def can_acquire_new_prospects(self) -> Tuple[bool, str]:
+        self.evaluate_client_thresholds()
+        st = self.get_state()
+        c_state = st["campaign_state"]
+        confirmed = st["confirmed_clients_count"]
+        hard_target = st["hard_target"]
+        pause_threshold = st["pause_threshold"]
+
+        if confirmed >= hard_target or c_state == "HARD_STOP_50":
+            return False, f"TARGET REACHED ({confirmed}/{hard_target} confirmed clients). Acquisition hard-stopped."
+        if confirmed >= pause_threshold or c_state == "PAUSED_TARGET_40":
+            return False, f"AUTOMATIC PAUSE ({confirmed}/{pause_threshold} confirmed clients). Awaiting manual instruction."
+        if c_state == "PAUSED_MANUAL":
+            return False, "Acquisition manually paused. Send START ACQUISITION to resume."
+        if c_state == "STOPPED_ALL":
+            return False, "All campaigns stopped. Send START ACQUISITION or RESUME ACQUISITION."
+        return True, "ACTIVE"
+
+    def evaluate_client_thresholds(self) -> Optional[str]:
+        """Enforces automatic pause at 40 and hard stop at 50 confirmed clients."""
+        conn = self._connect()
+        triggered_event = None
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            st = conn.execute("SELECT * FROM system_state WHERE id = 1").fetchone()
+            confirmed = conn.execute("SELECT COUNT(*) FROM confirmed_clients").fetchone()[0]
+            now = self._now_utc()
+
+            if confirmed >= st["hard_target"] and st["campaign_state"] != "HARD_STOP_50":
+                conn.execute(
+                    """
+                    UPDATE system_state
+                    SET campaign_state = 'HARD_STOP_50',
+                        last_reason = 'TARGET REACHED: 50 confirmed clients achieved',
+                        updated_at = ?
+                    WHERE id = 1;
+                    """,
+                    (now,),
+                )
+                conn.execute(
+                    """
+                    UPDATE companies
+                    SET status = 'CANCELLED_TARGET_REACHED', updated_at = ?
+                    WHERE status IN ('QUALIFIED', 'SCHEDULED');
+                    """,
+                    (now,),
+                )
+                conn.execute(
+                    """
+                    UPDATE followup_schedule
+                    SET status = 'CANCELLED_TARGET_REACHED'
+                    WHERE status = 'PENDING';
+                    """
+                )
+                triggered_event = "TARGET REACHED"
+            elif (
+                confirmed >= st["pause_threshold"]
+                and confirmed < st["hard_target"]
+                and st["campaign_state"] == "ACTIVE"
+            ):
+                conn.execute(
+                    """
+                    UPDATE system_state
+                    SET campaign_state = 'PAUSED_TARGET_40',
+                        last_reason = 'Automatic pause at 40 confirmed clients threshold',
+                        updated_at = ?
+                    WHERE id = 1;
+                    """,
+                    (now,),
+                )
+                triggered_event = "PAUSED_AT_40"
+
+            conn.execute("COMMIT;")
+        except Exception:
+            conn.execute("ROLLBACK;")
+            raise
+        finally:
+            conn.close()
+
+        if triggered_event:
+            self.export_backup()
+        return triggered_event
+
+    def confirm_paying_client(
+        self, domain_or_url: str, firm_name: str, agreement_reference: str
+    ) -> Tuple[bool, str, Optional[str]]:
+        """
+        Counts a company ONLY when an explicit purchase/paying-client agreement is verified.
+        Never counts scraped leads, unanswered emails, interested replies, or meetings.
+        """
+        if not agreement_reference or len(agreement_reference.strip()) < 3:
+            return False, "Verification rejected: explicit purchase/contract reference required.", None
+
+        uid = self.canonical_uid(domain_or_url)
+        now = self._now_utc()
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            existing = conn.execute(
+                "SELECT 1 FROM confirmed_clients WHERE company_uid = ?", (uid,)
+            ).fetchone()
+            if existing:
+                conn.execute("COMMIT;")
+                return False, f"Company {uid} is already counted as a confirmed client.", None
+
+            conn.execute(
+                """
+                INSERT INTO confirmed_clients
+                (company_uid, firm_name, domain, agreement_reference, confirmed_at_utc)
+                VALUES (?, ?, ?, ?, ?);
+                """,
+                (uid, firm_name.strip() or uid, uid, agreement_reference.strip(), now),
+            )
+            conn.execute(
+                "UPDATE companies SET status = 'CONFIRMED_CLIENT', updated_at = ? WHERE company_uid = ?;",
+                (now, uid),
+            )
+            conn.execute(
+                "UPDATE followup_schedule SET status = 'COMPLETED_CONVERTED' WHERE company_uid = ? AND status = 'PENDING';",
+                (uid,),
+            )
+            conn.execute("COMMIT;")
+        except Exception:
+            conn.execute("ROLLBACK;")
+            raise
+        finally:
+            conn.close()
+
+        event = self.evaluate_client_thresholds()
+        self.export_backup()
+        total = self.get_confirmed_count()
+        msg = f"Confirmed paying client recorded: {firm_name} ({uid}). Global confirmed count: {total}."
+        if event == "TARGET REACHED":
+            msg += " TARGET REACHED — Hard stop engaged."
+        elif event == "PAUSED_AT_40":
+            msg += " Automatic pause triggered at threshold."
+        return True, msg, event
+
+    def upsert_qualified_company(self, record: Dict[str, Any]) -> bool:
+        uid = self.canonical_uid(record["domain"])
+        if self.is_opted_out(uid) or self.is_confirmed_client(uid):
+            return False
+
+        now = self._now_utc()
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            existing = conn.execute("SELECT status FROM companies WHERE company_uid = ?", (uid,)).fetchone()
+            if existing:
+                conn.execute("COMMIT;")
+                return False
+
+            conn.execute(
+                """
+                INSERT INTO companies (
+                    company_uid, firm_name, domain, country_code, timezone, business_hours,
+                    quality_score, suitability_explanation, operations_summary, identified_problem,
+                    service_match, contact_person, contact_role, primary_channel, channel_value,
+                    available_channels_json, outreach_strategy_json, personalized_subject,
+                    personalized_message, followup_message, alt_channel_script,
+                    status, next_eligible_utc, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                """,
+                (
+                    uid,
+                    record["firm_name"],
+                    uid,
+                    record.get("country_code", "US"),
+                    record.get("timezone", "America/Chicago"),
+                    record.get("business_hours", "08:30-16:30"),
+                    int(record.get("quality_score", 60)),
+                    record.get("suitability_explanation", ""),
+                    record.get("operations_summary", ""),
+                    record.get("identified_problem", ""),
+                    record.get("service_match", ""),
+                    record.get("contact_person", ""),
+                    record.get("contact_role", ""),
+                    record.get("primary_channel", "email"),
+                    record.get("channel_value", ""),
+                    json.dumps(record.get("available_channels", {})),
+                    json.dumps(record.get("outreach_strategy", {})),
+                    record.get("personalized_subject", ""),
+                    record.get("personalized_message", ""),
+                    record.get("followup_message", ""),
+                    record.get("alt_channel_script", ""),
+                    record.get("status", "QUALIFIED"),
+                    record.get("next_eligible_utc", now),
+                    now,
+                    now,
+                ),
+            )
+            conn.execute("COMMIT;")
+        except Exception:
+            conn.execute("ROLLBACK;")
+            raise
+        finally:
+            conn.close()
+        self.export_backup()
+        return True
+
+    def record_outreach_attempt(
+        self,
+        company_uid: str,
+        local_date: str,
+        step_number: int,
+        channel: str,
+        subject: str,
+        message_body: str,
+        delivery_status: str,
+        followup_schedules: Optional[List[Tuple[int, str, str]]] = None,
+    ) -> Tuple[bool, str]:
+        """
+        Atomically enforces the daily unique-company cap across ALL channels combined
+        before recording outreach.
+        """
+        uid = self.canonical_uid(company_uid)
+        now = self._now_utc()
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            st = conn.execute("SELECT * FROM system_state WHERE id = 1").fetchone()
+            effective_limit = min(int(st["daily_limit"]), HARD_MAX_DAILY_LIMIT)
+
+            already_today = conn.execute(
+                "SELECT 1 FROM daily_prospect_log WHERE local_date = ? AND company_uid = ?",
+                (local_date, uid),
+            ).fetchone()
+
+            if step_number == 1 and not already_today:
+                today_count = conn.execute(
+                    "SELECT COUNT(DISTINCT company_uid) FROM daily_prospect_log WHERE local_date = ?",
+                    (local_date,),
+                ).fetchone()[0]
+                if today_count >= effective_limit:
+                    conn.execute("ROLLBACK;")
+                    return False, f"Daily unique company limit ({effective_limit}) reached for {local_date}."
+
+                conn.execute(
+                    """
+                    INSERT INTO daily_prospect_log (local_date, company_uid, channel_used, recorded_at_utc)
+                    VALUES (?, ?, ?, ?);
+                    """,
+                    (local_date, uid, channel, now),
+                )
+
+            conn.execute(
+                """
+                INSERT INTO outreach_history
+                (company_uid, step_number, channel, subject, message_body, delivery_status, sent_at_utc)
+                VALUES (?, ?, ?, ?, ?, ?, ?);
+                """,
+                (uid, step_number, channel, subject, message_body, delivery_status, now),
+            )
+            conn.execute(
+                """
+                INSERT INTO channel_history (company_uid, channel, action_type, details, created_at_utc)
+                VALUES (?, ?, ?, ?, ?);
+                """,
+                (uid, channel, f"STEP_{step_number}", delivery_status, now),
+            )
+            conn.execute(
+                "UPDATE companies SET status = 'CONTACTED', updated_at = ? WHERE company_uid = ?;",
+                (now, uid),
+            )
+
+            if followup_schedules:
+                for f_step, f_channel, f_utc in followup_schedules:
+                    conn.execute(
+                        """
+                        INSERT INTO followup_schedule
+                        (company_uid, step_number, channel, scheduled_for_utc, status, created_at_utc)
+                        VALUES (?, ?, ?, ?, 'PENDING', ?);
+                        """,
+                        (uid, f_step, f_channel, f_utc, now),
+                    )
+
+            conn.execute("COMMIT;")
+        except Exception:
+            conn.execute("ROLLBACK;")
+            raise
+        finally:
+            conn.close()
+
+        self.export_backup()
+        return True, "Recorded"
+
+    def execute_command(
+        self, raw_command: str, provided_token: str, explicit_authorization: bool = False
+    ) -> Tuple[bool, str]:
+        """Authenticated manual command control system."""
+        cmd = " ".join(raw_command.strip().split()).upper()
+        now = self._now_utc()
+
+        # Authenticate command
+        expected = AUTH_TOKEN
+        if not expected:
+            self._log_command(cmd, False, "Rejected: COMMAND_AUTH_TOKEN not configured on server.", now)
+            return False, "Authentication failed: COMMAND_AUTH_TOKEN is not configured."
+
+        if not provided_token or not hmac.compare_digest(provided_token.strip(), expected):
+            self._log_command(cmd, False, "Rejected: Invalid authentication token.", now)
+            return False, "Authentication failed: Invalid token."
+
+        st = self.get_state()
+        confirmed = st["confirmed_clients_count"]
+        hard_target = st["hard_target"]
+        pause_threshold = st["pause_threshold"]
+
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+
+            if cmd == "STATUS":
+                conn.execute("COMMIT;")
+                banner = "TARGET REACHED | " if confirmed >= hard_target or st["campaign_state"] == "HARD_STOP_50" else ""
+                msg = (
+                    f"{banner}State: {st['campaign_state']} | "
+                    f"Confirmed Clients: {confirmed}/{hard_target} (Pause at {pause_threshold}) | "
+                    f"Daily Limit: {st['daily_limit']}/{HARD_MAX_DAILY_LIMIT} | "
+                    f"Pending Prospects: {st['pending_prospects']} | "
+                    f"Pending Follow-ups: {st['pending_followups']} | "
+                    f"Opt-Outs: {st['opt_out_count']}"
+                )
+                self._log_command(cmd, True, msg, now)
+                return True, msg
+
+            if cmd == "PAUSE ACQUISITION":
+                conn.execute(
+                    """
+                    UPDATE system_state
+                    SET campaign_state = 'PAUSED_MANUAL', last_reason = 'Manual PAUSE ACQUISITION command', updated_at = ?
+                    WHERE id = 1;
+                    """,
+                    (now,),
+                )
+                conn.execute("COMMIT;")
+                self.export_backup()
+                msg = "Acquisition paused immediately. Existing CRM records preserved."
+                self._log_command(cmd, True, msg, now)
+                return True, msg
+
+            if cmd == "STOP ALL CAMPAIGNS":
+                conn.execute(
+                    """
+                    UPDATE system_state
+                    SET campaign_state = 'STOPPED_ALL', last_reason = 'Manual STOP ALL CAMPAIGNS command', updated_at = ?
+                    WHERE id = 1;
+                    """,
+                    (now,),
+                )
+                conn.execute(
+                    "UPDATE followup_schedule SET status = 'CANCELLED_MANUAL' WHERE status = 'PENDING';"
+                )
+                conn.execute(
+                    "UPDATE companies SET status = 'CANCELLED_MANUAL', updated_at = ? WHERE status IN ('QUALIFIED', 'SCHEDULED');",
+                    (now,),
+                )
+                conn.execute("COMMIT;")
+                self.export_backup()
+                msg = "All pending acquisition campaigns and follow-ups stopped."
+                self._log_command(cmd, True, msg, now)
+                return True, msg
+
+            if cmd in ("START ACQUISITION", "RESUME ACQUISITION"):
+                if confirmed >= hard_target and not explicit_authorization:
+                    conn.execute("COMMIT;")
+                    msg = (
+                        f"TARGET REACHED ({confirmed}/{hard_target}). "
+                        "Explicit authorization required (pass authorize=True or increase target)."
+                    )
+                    self._log_command(cmd, True, msg, now)
+                    return False, msg
+
+                if confirmed >= pause_threshold and confirmed < hard_target and not explicit_authorization:
+                    conn.execute("COMMIT;")
+                    msg = (
+                        f"Safety hold at {confirmed}/{pause_threshold} confirmed clients. "
+                        "Explicit authorization required to resume past pause threshold."
+                    )
+                    self._log_command(cmd, True, msg, now)
+                    return False, msg
+
+                conn.execute(
+                    """
+                    UPDATE system_state
+                    SET campaign_state = 'ACTIVE', last_reason = ?, updated_at = ?
+                    WHERE id = 1;
+                    """,
+                    (f"Authorized {cmd}", now),
+                )
+                conn.execute("COMMIT;")
+                self.export_backup()
+                msg = f"Acquisition resumed (State: ACTIVE, Confirmed: {confirmed}/{hard_target})."
+                self._log_command(cmd, True, msg, now)
+                return True, msg
+
+            m_limit = re.match(r"^SET DAILY LIMIT (\d+)$", cmd)
+            if m_limit:
+                requested = int(m_limit.group(1))
+                if requested < 1 or requested > HARD_MAX_DAILY_LIMIT:
+                    conn.execute("COMMIT;")
+                    msg = f"Rejected: Daily limit must be between 1 and {HARD_MAX_DAILY_LIMIT} (requested {requested})."
+                    self._log_command(cmd, True, msg, now)
+                    return False, msg
+
+                conn.execute(
+                    """
+                    UPDATE system_state
+                    SET daily_limit = ?, last_reason = ?, updated_at = ?
+                    WHERE id = 1;
+                    """,
+                    (requested, f"Daily limit set to {requested}", now),
+                )
+                conn.execute("COMMIT;")
+                self.export_backup()
+                msg = f"Daily unique-company limit updated to {requested} (Hard max: {HARD_MAX_DAILY_LIMIT})."
+                self._log_command(cmd, True, msg, now)
+                return True, msg
+
+            m_target = re.match(r"^SET CLIENT TARGET (\d+)$", cmd)
+            if m_target:
+                new_target = int(m_target.group(1))
+                if new_target < 1:
+                    conn.execute("COMMIT;")
+                    msg = "Rejected: Client target must be at least 1."
+                    self._log_command(cmd, True, msg, now)
+                    return False, msg
+
+                new_pause = max(1, int(round(new_target * 0.8))) if new_target != 50 else 40
+                conn.execute(
+                    """
+                    UPDATE system_state
+                    SET hard_target = ?, pause_threshold = ?, last_reason = ?, updated_at = ?
+                    WHERE id = 1;
+                    """,
+                    (new_target, new_pause, f"Client target set to {new_target}", now),
+                )
+                conn.execute("COMMIT;")
+                self.evaluate_client_thresholds()
+                self.export_backup()
+                msg = f"Confirmed-client target updated to {new_target} (Auto-pause at {new_pause})."
+                self._log_command(cmd, True, msg, now)
+                return True, msg
+
+            conn.execute("COMMIT;")
+            msg = f"Unknown command: {cmd}"
+            self._log_command(cmd, True, msg, now)
+            return False, msg
+        except Exception:
+            conn.execute("ROLLBACK;")
+            raise
+        finally:
+            conn.close()
+
+    def _log_command(self, cmd: str, authorized: bool, result: str, timestamp: str) -> None:
+        conn = self._connect()
+        try:
+            conn.execute(
+                """
+                INSERT INTO command_audit_log (command_text, authorized, result_message, executed_at_utc)
+                VALUES (?, ?, ?, ?);
+                """,
+                (cmd, 1 if authorized else 0, result, timestamp),
+            )
+        finally:
+            conn.close()
