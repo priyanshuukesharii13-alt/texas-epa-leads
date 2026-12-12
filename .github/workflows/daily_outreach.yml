@@ -1,100 +1,33 @@
-name: Low-Volume Multi-Channel Acquisition & Stop System
+name: Legacy Local Outreach (Delegated to govcon-radar Hub)
 
 on:
-  schedule:
-    # Runs every 2 hours Mon-Fri; country_calendar.py gates outreach to each target's local business hours
-    - cron: '15 */2 * * 1-5'
+  # 2-hourly cron disabled (saved ~660 Actions min/month): outreach & 10/15 daily cap run centrally in govcon-radar.
   workflow_dispatch:
     inputs:
       command:
-        description: 'Optional manual command (e.g., STATUS, PAUSE ACQUISITION, RESUME ACQUISITION, SET DAILY LIMIT 10)'
+        description: 'Optional local command (STATUS)'
         required: false
-        default: ''
-      auth_token:
-        description: 'COMMAND_AUTH_TOKEN (required if running a command)'
-        required: false
-        default: ''
-      authorize:
-        description: 'Explicit authorization to resume after 40/50 client stop (true/false)'
-        required: false
-        default: 'false'
+        default: 'STATUS'
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: acquisition-engine-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  acquisition-engine:
+  local-status:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      - name: Install dependencies
-        run: |
-          pip install -r requirements.txt
-
-      - name: Run Unit & Integration Tests
-        run: |
-          python -m unittest discover -v -p "test_*.py"
-
-      - name: Execute Manual Command (If Provided)
-        if: github.event.inputs.command != ''
-        env:
-          COMMAND_AUTH_TOKEN: ${{ secrets.COMMAND_AUTH_TOKEN }}
-        run: |
-          AUTH_FLAG=""
-          if [ "${{ github.event.inputs.authorize }}" = "true" ]; then
-            AUTH_FLAG="--authorize"
-          fi
-          python control.py "${{ github.event.inputs.command }}" --token "${{ github.event.inputs.auth_token }}" $AUTH_FLAG
-
-      - name: Run Multi-Channel Acquisition & Reply Monitor
-        if: github.event.inputs.command == ''
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GMAIL_USER: ${{ secrets.GMAIL_USER }}
-          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
-          IMAP_APP_PASSWORD: ${{ secrets.IMAP_APP_PASSWORD }}
-          COMMAND_AUTH_TOKEN: ${{ secrets.COMMAND_AUTH_TOKEN }}
-        run: |
-          python daily_mailer.py
-
-      - name: Persist CRM State & Reports
-        run: |
-          git config --local user.email "github-actions[bot]@users.noreply.github.com"
-          git config --local user.name "github-actions[bot]"
-          for f in crm_state.db crm_state_backup.json hunted_clients.csv sent_clients.csv multichannel_action_queue.csv; do
-            [ -f "$f" ] && git add "$f"
-          done
-          if git diff --cached --quiet; then
-            echo "No CRM state changes to commit."
-            exit 0
-          fi
-          git commit -m "Persist CRM state and acquisition logs"
-          for attempt in 1 2 3; do
-            if git pull --rebase --autostash origin main; then
-              if git push origin HEAD:main; then
-                exit 0
-              fi
-            else
-              git rebase --abort || true
-              git pull --no-rebase -X ours --no-edit origin main || true
-              if git push origin HEAD:main; then
-                exit 0
-              fi
-            fi
-            sleep 2
-          done
-          echo "Failed to push CRM state after retries."
-          exit 1
+      - name: Print Local Status
+        run: python control.py "${{ github.event.inputs.command }}"

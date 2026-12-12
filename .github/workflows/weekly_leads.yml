@@ -1,17 +1,22 @@
-name: Weekly Texas EPA Leads Automation
+name: Weekly Texas EPA Leads & Hub Connector
 
 on:
   schedule:
-    # Har Monday 12:00 UTC (5:30 PM IST)
+    # Every Monday 12:00 UTC (5:30 PM IST)
     - cron: '0 12 * * 1'
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: texas-epa-connector
+  cancel-in-progress: false
+
 jobs:
   extract-leads:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -20,21 +25,30 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+          cache: 'pip'
 
       - name: Install dependencies
-        run: |
-          pip install -r requirements.txt
+        run: pip install -r requirements.txt
 
       - name: Run Texas EPA Leads Extraction
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python main.py
+
+      - name: Emit Standardized Leads & Dispatch to Central Hub (govcon-radar)
+        env:
+          HUB_DISPATCH_TOKEN: ${{ secrets.HUB_DISPATCH_TOKEN }}
         run: |
-          python main.py
+          python connectors/emit_leads.py --output connectors/standardized_leads.json
+          if [ -n "$HUB_DISPATCH_TOKEN" ]; then
+            python connectors/push_to_hub.py --input connectors/standardized_leads.json --source-repo texas-epa-leads
+          else
+            echo "HUB_DISPATCH_TOKEN not set; standardized_leads.json generated locally."
+          fi
 
       - name: Commit and push updated CSV
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
-          git add texas_epa_leads.csv
-          git commit -m "Update weekly Texas EPA leads" || exit 0
-          git push
+          git add texas_epa_leads.csv || true
+          git diff --staged --quiet || (git commit -m "Update weekly Texas EPA leads" && git push)
