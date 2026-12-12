@@ -22,21 +22,31 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: acquisition-engine-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   acquisition-engine:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.12'
 
       - name: Install dependencies
         run: |
           pip install -r requirements.txt
+
+      - name: Run Unit & Integration Tests
+        run: |
+          python -m unittest discover -v -p "test_*.py"
 
       - name: Execute Manual Command (If Provided)
         if: github.event.inputs.command != ''
@@ -67,5 +77,24 @@ jobs:
           for f in crm_state.db crm_state_backup.json hunted_clients.csv sent_clients.csv multichannel_action_queue.csv; do
             [ -f "$f" ] && git add "$f"
           done
-          git commit -m "Persist CRM state and acquisition logs" || exit 0
-          git push
+          if git diff --cached --quiet; then
+            echo "No CRM state changes to commit."
+            exit 0
+          fi
+          git commit -m "Persist CRM state and acquisition logs"
+          for attempt in 1 2 3; do
+            if git pull --rebase --autostash origin main; then
+              if git push origin HEAD:main; then
+                exit 0
+              fi
+            else
+              git rebase --abort || true
+              git pull --no-rebase -X ours --no-edit origin main || true
+              if git push origin HEAD:main; then
+                exit 0
+              fi
+            fi
+            sleep 2
+          done
+          echo "Failed to push CRM state after retries."
+          exit 1

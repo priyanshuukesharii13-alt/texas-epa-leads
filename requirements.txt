@@ -1,6 +1,7 @@
 requests
 pandas
-google-generativeai
+google-genai
 ddgs
 beautifulsoup4
 holidays
+dnspython

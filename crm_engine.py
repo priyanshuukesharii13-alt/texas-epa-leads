@@ -1,5 +1,6 @@
 import os
 import re
+import csv
 import json
 import hmac
 import sqlite3
@@ -25,11 +26,25 @@ VALID_STATES = {
 
 
 class CRMEngine:
-    def __init__(self, db_path: str = DB_FILE, backup_path: str = BACKUP_FILE):
+    def __init__(
+        self,
+        db_path: str = DB_FILE,
+        backup_path: str = BACKUP_FILE,
+        sent_csv_path: Optional[str] = None,
+        hunted_csv_path: Optional[str] = None,
+    ):
         self.db_path = db_path
         self.backup_path = backup_path
+        base_dir = os.path.dirname(os.path.abspath(db_path))
+        self.sent_csv_path = (
+            sent_csv_path if sent_csv_path is not None else os.path.join(base_dir, "sent_clients.csv")
+        )
+        self.hunted_csv_path = (
+            hunted_csv_path if hunted_csv_path is not None else os.path.join(base_dir, "hunted_clients.csv")
+        )
         self._init_db()
         self._restore_if_empty()
+        self.migrate_legacy_csvs()
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path, timeout=30.0, isolation_level=None)
@@ -153,6 +168,11 @@ class CRMEngine:
                     result_message TEXT NOT NULL,
                     executed_at_utc TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS schema_migrations (
+                    migration_name TEXT PRIMARY KEY,
+                    applied_at_utc TEXT NOT NULL
+                );
                 """
             )
             now = self._now_utc()
@@ -197,6 +217,7 @@ class CRMEngine:
             outreach = [dict(r) for r in conn.execute("SELECT * FROM outreach_history").fetchall()]
             followups = [dict(r) for r in conn.execute("SELECT * FROM followup_schedule").fetchall()]
             replies = [dict(r) for r in conn.execute("SELECT * FROM replies").fetchall()]
+            migrations = [dict(r) for r in conn.execute("SELECT * FROM schema_migrations").fetchall()]
 
             payload = {
                 "exported_at_utc": self._now_utc(),
@@ -208,6 +229,7 @@ class CRMEngine:
                 "outreach_history": outreach,
                 "followup_schedule": followups,
                 "replies": replies,
+                "schema_migrations": migrations,
             }
             tmp_file = f"{self.backup_path}.tmp"
             with open(tmp_file, "w", encoding="utf-8") as f:
@@ -299,6 +321,47 @@ class CRMEngine:
                         fu["created_at_utc"],
                     ),
                 )
+            for oh in data.get("outreach_history", []):
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO outreach_history
+                    (id, company_uid, step_number, channel, subject, message_body, delivery_status, sent_at_utc)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+                    """,
+                    (
+                        oh["id"],
+                        oh["company_uid"],
+                        oh["step_number"],
+                        oh["channel"],
+                        oh.get("subject", ""),
+                        oh["message_body"],
+                        oh["delivery_status"],
+                        oh["sent_at_utc"],
+                    ),
+                )
+            for rp in data.get("replies", []):
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO replies
+                    (id, company_uid, sender_email, subject, snippet, classification, is_existing_client, received_at_utc)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+                    """,
+                    (
+                        rp["id"],
+                        rp.get("company_uid", ""),
+                        rp["sender_email"],
+                        rp.get("subject", ""),
+                        rp.get("snippet", ""),
+                        rp["classification"],
+                        rp.get("is_existing_client", 0),
+                        rp["received_at_utc"],
+                    ),
+                )
+            for mig in data.get("schema_migrations", []):
+                conn.execute(
+                    "INSERT OR IGNORE INTO schema_migrations (migration_name, applied_at_utc) VALUES (?, ?);",
+                    (mig["migration_name"], mig["applied_at_utc"]),
+                )
             if conn.in_transaction:
                 conn.execute("COMMIT;")
         except Exception:
@@ -307,6 +370,173 @@ class CRMEngine:
             raise
         finally:
             conn.close()
+
+    def _extract_csv_domain(self, row: Dict[str, str]) -> str:
+        for key in ("Company_UID", "company_uid", "Domain", "domain", "Website", "website", "Email", "email"):
+            raw = (row.get(key) or "").strip()
+            if not raw:
+                continue
+            if "@" in raw:
+                raw = raw.split("@")[-1]
+            uid = self.canonical_uid(raw)
+            if uid and "." in uid:
+                return uid
+        return ""
+
+    def migrate_legacy_csvs(self) -> int:
+        """
+        One-time migration guard: imports historical domains from sent_clients.csv
+        and hunted_clients.csv into crm_state.db so previously contacted/hunted
+        companies are never emailed again.
+        """
+        migration_key = "legacy_csv_v1"
+        conn = self._connect()
+        imported = 0
+        now = self._now_utc()
+        try:
+            already = conn.execute(
+                "SELECT 1 FROM schema_migrations WHERE migration_name = ?",
+                (migration_key,),
+            ).fetchone()
+            if already:
+                return 0
+
+            conn.execute("BEGIN IMMEDIATE;")
+
+            if self.sent_csv_path and os.path.exists(self.sent_csv_path):
+                with open(self.sent_csv_path, "r", encoding="utf-8", errors="replace", newline="") as f:
+                    for row in csv.DictReader(f):
+                        uid = self._extract_csv_domain(row)
+                        if not uid:
+                            continue
+                        channel = (row.get("Channel") or row.get("channel") or "email").strip().lower() or "email"
+                        sent_at = (row.get("Sent_At_UTC") or row.get("sent_at_utc") or now).strip() or now
+                        cur = conn.execute(
+                            """
+                            INSERT OR IGNORE INTO companies (
+                                company_uid, firm_name, domain, primary_channel,
+                                status, next_eligible_utc, created_at, updated_at
+                            ) VALUES (?, ?, ?, ?, 'CONTACTED', ?, ?, ?);
+                            """,
+                            (uid, uid, uid, channel, sent_at, sent_at, now),
+                        )
+                        if cur.rowcount > 0:
+                            imported += 1
+                        else:
+                            upd = conn.execute(
+                                """
+                                UPDATE companies
+                                SET status = 'CONTACTED', updated_at = ?
+                                WHERE company_uid = ? AND status IN ('QUALIFIED', 'SCHEDULED', 'SKIPPED');
+                                """,
+                                (now, uid),
+                            )
+                            if upd.rowcount > 0:
+                                imported += 1
+
+            if self.hunted_csv_path and os.path.exists(self.hunted_csv_path):
+                with open(self.hunted_csv_path, "r", encoding="utf-8", errors="replace", newline="") as f:
+                    for row in csv.DictReader(f):
+                        uid = self._extract_csv_domain(row)
+                        if not uid:
+                            continue
+                        raw_status = (row.get("Status") or row.get("status") or "").strip().upper()
+                        if raw_status in ("CONTACTED", "SENT"):
+                            mapped_status = "CONTACTED"
+                        elif raw_status == "OPTED_OUT":
+                            mapped_status = "OPTED_OUT"
+                        elif raw_status == "CONFIRMED_CLIENT":
+                            mapped_status = "CONFIRMED_CLIENT"
+                        else:
+                            mapped_status = "SKIPPED"
+
+                        firm_name = (row.get("Firm_Name") or row.get("firm_name") or uid).strip() or uid
+                        country = (row.get("Country") or row.get("country_code") or "US").strip() or "US"
+                        tz = (row.get("Timezone") or row.get("timezone") or "America/Chicago").strip() or "America/Chicago"
+                        try:
+                            q_score = int(float(row.get("Quality_Score") or row.get("quality_score") or 60))
+                        except ValueError:
+                            q_score = 60
+                        p_channel = (row.get("Primary_Channel") or row.get("primary_channel") or "email").strip() or "email"
+                        c_val = (row.get("Channel_Value") or row.get("channel_value") or "").strip()
+                        c_person = (row.get("Contact_Person") or row.get("contact_person") or "").strip()
+                        next_elig = (row.get("Next_Eligible_UTC") or row.get("next_eligible_utc") or now).strip() or now
+
+                        cur = conn.execute(
+                            """
+                            INSERT OR IGNORE INTO companies (
+                                company_uid, firm_name, domain, country_code, timezone,
+                                quality_score, primary_channel, channel_value, contact_person,
+                                status, next_eligible_utc, created_at, updated_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                            """,
+                            (
+                                uid, firm_name, uid, country, tz, q_score,
+                                p_channel, c_val, c_person, mapped_status, next_elig, now, now,
+                            ),
+                        )
+                        if cur.rowcount > 0:
+                            imported += 1
+
+            conn.execute(
+                "INSERT OR IGNORE INTO schema_migrations (migration_name, applied_at_utc) VALUES (?, ?);",
+                (migration_key, now),
+            )
+            if conn.in_transaction:
+                conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
+            raise
+        finally:
+            conn.close()
+
+        if imported > 0:
+            self.export_backup()
+        return imported
+
+    def mark_followup_status(self, fu_id: int, status: str) -> None:
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            conn.execute("UPDATE followup_schedule SET status = ? WHERE id = ?;", (status, fu_id))
+            if conn.in_transaction:
+                conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
+            raise
+        finally:
+            conn.close()
+        self.export_backup()
+
+    def update_company_status(
+        self, company_uid: str, status: str, next_eligible_utc: Optional[str] = None
+    ) -> None:
+        uid = self.canonical_uid(company_uid)
+        now = self._now_utc()
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            if next_eligible_utc is not None:
+                conn.execute(
+                    "UPDATE companies SET status = ?, next_eligible_utc = ?, updated_at = ? WHERE company_uid = ?;",
+                    (status, next_eligible_utc, now, uid),
+                )
+            else:
+                conn.execute(
+                    "UPDATE companies SET status = ?, updated_at = ? WHERE company_uid = ?;",
+                    (status, now, uid),
+                )
+            if conn.in_transaction:
+                conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
+            raise
+        finally:
+            conn.close()
+        self.export_backup()
 
     def get_state(self) -> Dict[str, Any]:
         conn = self._connect()
@@ -703,7 +933,7 @@ class CRMEngine:
         cmd = " ".join(raw_command.strip().split()).upper()
         now = self._now_utc()
 
-        expected = AUTH_TOKEN
+        expected = os.environ.get("COMMAND_AUTH_TOKEN", "").strip() or AUTH_TOKEN
         if not expected:
             self._log_command(cmd, False, "Rejected: COMMAND_AUTH_TOKEN not configured on server.", now)
             return False, "Authentication failed: COMMAND_AUTH_TOKEN is not configured."

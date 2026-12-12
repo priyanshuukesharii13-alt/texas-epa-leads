@@ -6,8 +6,10 @@ import random
 import requests
 from bs4 import BeautifulSoup
 from urllib.parse import urlparse, urljoin
-from typing import Dict, Any, List, Tuple
-import google.generativeai as genai
+from typing import Dict, Any, List, Tuple, Optional
+import dns.resolver
+from google import genai
+from google.genai import types
 
 from country_calendar import detect_country_and_timezone, evaluate_outreach_window
 
@@ -17,8 +19,56 @@ except ImportError:
     from duckduckgo_search import DDGS
 
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
-if GEMINI_API_KEY:
-    genai.configure(api_key=GEMINI_API_KEY)
+
+DISPOSABLE_OR_PLACEHOLDER_DOMAINS = {
+    "example.com", "example.org", "example.net", "test.com", "invalid",
+    "localhost", "sentry.io", "wixpress.com", "domain.com", "yourdomain.com",
+    "company.com", "schema.org",
+}
+
+
+def _get_genai_client() -> Optional[genai.Client]:
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip() or GEMINI_API_KEY
+    if not api_key:
+        return None
+    return genai.Client(api_key=api_key)
+
+
+def validate_email_deliverability(email_addr: str) -> Tuple[bool, str]:
+    """
+    Validates email syntax and checks domain MX (with RFC 5321 A-record fallback)
+    to prevent bounces before queuing or sending.
+    """
+    addr = (email_addr or "").strip()
+    if not addr or ".." in addr or not re.match(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$", addr):
+        return False, "Invalid email syntax"
+
+    domain = addr.split("@", 1)[1].lower().strip(".")
+    if domain in DISPOSABLE_OR_PLACEHOLDER_DOMAINS or domain.endswith((".invalid", ".local", ".test")):
+        return False, f"Blocked placeholder domain: {domain}"
+
+    try:
+        mx_answers = dns.resolver.resolve(domain, "MX", lifetime=4.0)
+        valid_mx = [
+            str(rdata.exchange).strip()
+            for rdata in mx_answers
+            if str(rdata.exchange).strip() not in ("", ".")
+        ]
+        if valid_mx:
+            return True, "MX verified"
+        return False, f"Null MX record for {domain}"
+    except dns.resolver.NoAnswer:
+        try:
+            a_answers = dns.resolver.resolve(domain, "A", lifetime=4.0)
+            if list(a_answers):
+                return True, "A-record fallback verified"
+            return False, f"No MX or A records for {domain}"
+        except Exception as e:
+            return False, f"No MX record and A-record lookup failed for {domain}: {e}"
+    except (dns.resolver.NXDOMAIN, dns.resolver.NoNameservers):
+        return False, f"Domain does not exist or has no DNS servers: {domain}"
+    except Exception as e:
+        return False, f"DNS lookup error for {domain}: {e}"
 
 SEARCH_QUERIES = [
     '"environmental consulting" Houston TX contact',
@@ -189,15 +239,15 @@ def investigate_company_channels(base_url: str) -> Dict[str, Any]:
                 if len(inputs) >= 2:
                     contact_forms.append({"page_url": page_url, "fields": inputs[:8]})
 
-            # 3. Public Business Phone Numbers
-            for m in re.findall(r"(\+?\d[\d\s().-]{8,16}\d)", page_text):
+            # 3. Public Business Phone Numbers (avoid capturing leading 5-digit ZIP codes)
+            for m in re.findall(r"(?:(?:\+\d{1,3}[\s.-])?(?:\(\d{3}\)|\b\d{3})[\s.-]\d{3}[\s.-]\d{4}\b|\+\d{1,3}[\s.-]\d[\d\s().-]{7,13}\d)", page_text):
                 digits = re.sub(r"\D", "", m)
                 if 10 <= len(digits) <= 13:
                     phones_found.add(m.strip())
         except Exception:
             continue
 
-    # Filter & rank emails (named person > role > info@)
+    # Filter & rank emails (named person > role > info@), verifying MX/domain deliverability
     valid_emails = []
     for e in emails_found:
         e_low = e.lower()
@@ -206,7 +256,9 @@ def investigate_company_channels(base_url: str) -> Dict[str, Any]:
         if e_low.startswith(JUNK_EMAIL_PREFIXES):
             continue
         if domain_root in e_low:
-            valid_emails.append(e)
+            deliverable, _ = validate_email_deliverability(e)
+            if deliverable:
+                valid_emails.append(e)
 
     valid_emails.sort(
         key=lambda x: 1 if x.lower().startswith(("info@", "contact@", "office@", "support@", "inquiries@")) else 0
@@ -279,22 +331,91 @@ def investigate_company_channels(base_url: str) -> Dict[str, Any]:
     }
 
 
-def is_clean_message(subject: str, body: str) -> bool:
+def extract_text_without_thoughts(response: Any) -> str:
+    """Extracts text parts from a GenAI response while stripping any internal thought parts."""
+    candidates = getattr(response, "candidates", None)
+    if candidates:
+        clean_parts: List[str] = []
+        for candidate in candidates:
+            content = getattr(candidate, "content", None)
+            for part in getattr(content, "parts", None) or []:
+                if getattr(part, "thought", False):
+                    continue
+                text_val = getattr(part, "text", None)
+                if text_val:
+                    clean_parts.append(text_val)
+        return "".join(clean_parts).strip()
+    return (getattr(response, "text", None) or "").strip()
+
+
+def ensure_opt_out_footer(text: str) -> str:
+    clean = (text or "").strip()
+    if not clean:
+        return ""
+    if "reply stop to opt out" not in clean.lower():
+        clean = f"{clean}\n\nReply STOP to opt out."
+    return clean
+
+
+def is_clean_message(
+    subject: str,
+    body: str,
+    min_words: int = 30,
+    max_words: int = 105,
+    require_opt_out: bool = False,
+) -> bool:
     if not subject or not body:
         return False
     forbidden = [
         "draft 1", "draft 2", "word count", "final polish", "selection 1",
         "subject:", "body:", "reviewing", "self-correction", "checklist",
-        "double-checking", "thinking", "http://", "https://", "www.",
+        "double-checking", "thinking", "thought process", "internal reasoning",
+        "here is the json", "```", "http://", "https://", "www.",
         "[", "]", "<", ">", "*",
     ]
     combined = f"{subject} {body}".lower()
     if any(bad in combined for bad in forbidden):
         return False
     words = body.split()
-    if len(words) < 30 or len(words) > 105:
+    if len(words) < min_words or len(words) > max_words:
         return False
-    return "priyanshu" in body.lower()
+    if "priyanshu" not in body.lower():
+        return False
+    if require_opt_out and "reply stop to opt out" not in body.lower():
+        return False
+    return True
+
+
+def parse_clean_research_json(raw_text: str) -> Dict[str, Any]:
+    """Parses JSON from model output and enforces the anti-leak/anti-bracket/anti-link firewall."""
+    json_match = re.search(r"\{.*\}", raw_text or "", re.DOTALL)
+    if not json_match:
+        return {}
+
+    data = json.loads(json_match.group(0))
+    subj = str(data.get("personalized_subject", "")).strip()
+    body = ensure_opt_out_footer(str(data.get("personalized_message", "")))
+    followup = ensure_opt_out_footer(str(data.get("followup_message", "")))
+    alt_script = str(data.get("alt_channel_script", "")).strip()
+
+    if not is_clean_message(subj, body, require_opt_out=True):
+        return {}
+    if followup and not is_clean_message(f"Re: {subj}", followup, min_words=20, max_words=90, require_opt_out=True):
+        return {}
+
+    return {
+        "quality_score": int(data.get("quality_score", 60)),
+        "suitability_explanation": str(data.get("suitability_explanation", "")).strip(),
+        "operations_summary": str(data.get("operations_summary", "")).strip(),
+        "identified_problem": str(data.get("identified_problem", "")).strip(),
+        "service_match": str(data.get("service_match", "")).strip(),
+        "contact_person": str(data.get("contact_person", "Managing Partner")).strip(),
+        "contact_role": str(data.get("contact_role", "Practice Lead")).strip(),
+        "personalized_subject": subj,
+        "personalized_message": body,
+        "followup_message": followup,
+        "alt_channel_script": alt_script,
+    }
 
 
 def research_and_personalize(
@@ -306,6 +427,10 @@ def research_and_personalize(
     Performs deep company research & generates problem-matched, compliant outreach
     plus quality score and suitability rationale.
     """
+    client = _get_genai_client()
+    if client is None:
+        return {}
+
     primary_channel = channel_profile["primary_channel"]
     channel_val = channel_profile["channel_value"]
     site_text = channel_profile["site_text"][:2200]
@@ -348,48 +473,21 @@ Return ONLY valid JSON with these exact keys:
 
     for model_name in ("gemini-3.5-flash-lite", "gemma-4-26b-a4b-it"):
         try:
-            gen_config: Dict[str, Any] = {"temperature": 0.25}
+            config_kwargs: Dict[str, Any] = {"temperature": 0.25}
             if "gemini" in model_name:
-                gen_config["response_mime_type"] = "application/json"
+                config_kwargs["response_mime_type"] = "application/json"
 
-            model = genai.GenerativeModel(model_name, generation_config=gen_config)
-            response = model.generate_content(prompt)
+            config = types.GenerateContentConfig(**config_kwargs)
+            response = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=config,
+            )
 
-            clean_parts = []
-            if getattr(response, "candidates", None):
-                for candidate in response.candidates:
-                    content = getattr(candidate, "content", None)
-                    for part in getattr(content, "parts", []):
-                        if getattr(part, "thought", False):
-                            continue
-                        text_val = getattr(part, "text", None)
-                        if text_val:
-                            clean_parts.append(text_val)
-
-            raw_text = "".join(clean_parts).strip() if clean_parts else getattr(response, "text", "").strip()
-            json_match = re.search(r"\{.*\}", raw_text, re.DOTALL)
-            if not json_match:
-                continue
-
-            data = json.loads(json_match.group(0))
-            subj = str(data.get("personalized_subject", "")).strip()
-            body = str(data.get("personalized_message", "")).strip()
-            if not is_clean_message(subj, body):
-                continue
-
-            return {
-                "quality_score": int(data.get("quality_score", 60)),
-                "suitability_explanation": str(data.get("suitability_explanation", "")).strip(),
-                "operations_summary": str(data.get("operations_summary", "")).strip(),
-                "identified_problem": str(data.get("identified_problem", "")).strip(),
-                "service_match": str(data.get("service_match", "")).strip(),
-                "contact_person": str(data.get("contact_person", "Managing Partner")).strip(),
-                "contact_role": str(data.get("contact_role", "Practice Lead")).strip(),
-                "personalized_subject": subj,
-                "personalized_message": body,
-                "followup_message": str(data.get("followup_message", "")).strip(),
-                "alt_channel_script": str(data.get("alt_channel_script", "")).strip(),
-            }
+            raw_text = extract_text_without_thoughts(response)
+            parsed = parse_clean_research_json(raw_text)
+            if parsed:
+                return parsed
         except Exception as e:
             print(f"[Researcher] {model_name} error for {firm_name}: {e}")
             continue

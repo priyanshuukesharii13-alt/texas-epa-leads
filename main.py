@@ -5,14 +5,17 @@ import time
 import urllib.parse
 import requests
 import pandas as pd
-import google.generativeai as genai
+from google import genai
+from google.genai import types
 from ddgs import DDGS
 
-API_KEY = os.environ.get("GEMINI_API_KEY")
-if not API_KEY:
-    raise ValueError("GEMINI_API_KEY environment variable missing hai!")
+API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 
-genai.configure(api_key=API_KEY)
+def _get_client():
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip() or API_KEY
+    if not api_key:
+        raise ValueError("GEMINI_API_KEY environment variable missing hai!")
+    return genai.Client(api_key=api_key)
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
@@ -108,10 +111,11 @@ Each object must have these 3 keys:
 - "cold_email": A 3-sentence personalized cold email that a Texas environmental consultant can send to the EHS Manager or Operations Director of that company offering a compliance audit.
 """
 
+    client = _get_client()
     all_models = [
         m.name.replace("models/", "")
-        for m in genai.list_models()
-        if "generateContent" in m.supported_generation_methods
+        for m in client.models.list()
+        if "generateContent" in (getattr(m, "supported_actions", None) or [])
     ]
     preferred = ["gemma-4-26b-a4b-it"]
     others = [
@@ -127,9 +131,20 @@ Each object must have these 3 keys:
     for model_name in candidates:
         try:
             print(f"   -> Trying {model_name}...")
-            model = genai.GenerativeModel(model_name)
-            response = model.generate_content(prompt)
-            raw_text = response.text.strip()
+            response = client.models.generate_content(model=model_name, contents=prompt)
+            clean_parts = []
+            if getattr(response, "candidates", None):
+                for candidate in response.candidates:
+                    content = getattr(candidate, "content", None)
+                    for part in getattr(content, "parts", None) or []:
+                        if getattr(part, "thought", False):
+                            continue
+                        text_val = getattr(part, "text", None)
+                        if text_val:
+                            clean_parts.append(text_val)
+                raw_text = "".join(clean_parts).strip()
+            else:
+                raw_text = (getattr(response, "text", None) or "").strip()
             match = re.search(r"\[\s*\{", raw_text)
             start = match.start() if match else raw_text.find("[")
             end = raw_text.rfind("]") + 1
@@ -230,6 +245,7 @@ def enrich_contacts(df):
 
 
 if __name__ == "__main__":
+    _get_client()
     leads_df = fetch_clean_companies(limit=15)
     leads_df = enrich_with_ai(leads_df)
     leads_df = enrich_contacts(leads_df)

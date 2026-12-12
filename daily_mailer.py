@@ -6,10 +6,15 @@ import smtplib
 import pandas as pd
 from datetime import datetime, timezone
 from email.mime.text import MIMEText
+from typing import Callable
 
 from crm_engine import CRMEngine, HARD_MAX_DAILY_LIMIT
 from country_calendar import evaluate_outreach_window, next_business_days_utc
-from channel_researcher import discover_qualified_prospects, is_clean_message
+from channel_researcher import (
+    discover_qualified_prospects,
+    is_clean_message,
+    validate_email_deliverability,
+)
 from reply_monitor import monitor_inbox
 
 GMAIL_USER = os.environ.get("GMAIL_USER", "").strip()
@@ -22,37 +27,71 @@ SENT_CSV = "sent_clients.csv"
 MULTICHANNEL_QUEUE_CSV = "multichannel_action_queue.csv"
 
 
-def send_email_smtp(to_email: str, subject: str, body: str) -> None:
-    if not GMAIL_USER or not GMAIL_APP_PASSWORD:
+def _is_transient_smtp_error(exc: Exception) -> bool:
+    if isinstance(exc, smtplib.SMTPAuthenticationError):
+        return False
+    if isinstance(exc, smtplib.SMTPResponseException):
+        return 400 <= exc.smtp_code < 500
+    if isinstance(exc, (smtplib.SMTPServerDisconnected, smtplib.SMTPConnectError, TimeoutError, OSError)):
+        return True
+    return False
+
+
+def send_email_smtp(
+    to_email: str,
+    subject: str,
+    body: str,
+    max_retries: int = 3,
+    base_delay: float = 2.0,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> None:
+    smtp_user = os.environ.get("GMAIL_USER", GMAIL_USER).strip() or GMAIL_USER
+    smtp_password = os.environ.get("GMAIL_APP_PASSWORD", GMAIL_APP_PASSWORD).strip() or GMAIL_APP_PASSWORD
+    owner_email = os.environ.get("OWNER_NOTIFY_EMAIL", OWNER_NOTIFY_EMAIL).strip() or OWNER_NOTIFY_EMAIL
+
+    if not smtp_user or not smtp_password:
         raise ValueError("Missing GMAIL_USER or GMAIL_APP_PASSWORD secret")
 
-    if "brevosend.com" in GMAIL_USER.lower():
-        sender_email = OWNER_NOTIFY_EMAIL
-        msg = MIMEText(body, "plain", "utf-8")
-        msg["Subject"] = subject
-        msg["From"] = f"Priyanshu <{sender_email}>"
-        msg["To"] = to_email
+    use_brevo = "brevosend.com" in smtp_user.lower()
+    sender_email = owner_email if use_brevo else smtp_user
 
-        with smtplib.SMTP("smtp-relay.brevo.com", 587) as server:
-            server.starttls()
-            server.login(GMAIL_USER, GMAIL_APP_PASSWORD)
-            server.sendmail(sender_email, [to_email], msg.as_string())
-    else:
-        msg = MIMEText(body, "plain", "utf-8")
-        msg["Subject"] = subject
-        msg["From"] = f"Priyanshu <{GMAIL_USER}>"
-        msg["To"] = to_email
+    msg = MIMEText(body, "plain", "utf-8")
+    msg["Subject"] = subject
+    msg["From"] = f"Priyanshu <{sender_email}>"
+    msg["To"] = to_email
 
-        with smtplib.SMTP_SSL("smtp.gmail.com", 465) as server:
-            server.login(GMAIL_USER, GMAIL_APP_PASSWORD)
-            server.sendmail(GMAIL_USER, [to_email], msg.as_string())
+    last_exc: Exception = RuntimeError("SMTP send failed")
+    for attempt in range(max_retries + 1):
+        try:
+            if use_brevo:
+                with smtplib.SMTP("smtp-relay.brevo.com", 587, timeout=30) as server:
+                    server.starttls()
+                    server.login(smtp_user, smtp_password)
+                    server.sendmail(sender_email, [to_email], msg.as_string())
+            else:
+                with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30) as server:
+                    server.login(smtp_user, smtp_password)
+                    server.sendmail(sender_email, [to_email], msg.as_string())
+            return
+        except Exception as exc:
+            last_exc = exc
+            if attempt >= max_retries or not _is_transient_smtp_error(exc):
+                raise
+            delay = base_delay * (2 ** attempt)
+            print(f"[SMTP Retry {attempt + 1}/{max_retries}] Transient error for {to_email}: {exc}. Backing off {delay:.1f}s...")
+            sleep_fn(delay)
+
+    raise last_exc
 
 
 def notify_owner(subject: str, message: str) -> None:
     print(f"[ALERT] {subject}: {message}")
-    if GMAIL_USER and GMAIL_APP_PASSWORD and OWNER_NOTIFY_EMAIL:
+    smtp_user = os.environ.get("GMAIL_USER", GMAIL_USER).strip() or GMAIL_USER
+    smtp_password = os.environ.get("GMAIL_APP_PASSWORD", GMAIL_APP_PASSWORD).strip() or GMAIL_APP_PASSWORD
+    owner_email = os.environ.get("OWNER_NOTIFY_EMAIL", OWNER_NOTIFY_EMAIL).strip() or OWNER_NOTIFY_EMAIL
+    if smtp_user and smtp_password and owner_email:
         try:
-            send_email_smtp(OWNER_NOTIFY_EMAIL, subject, message)
+            send_email_smtp(owner_email, subject, message)
         except Exception as e:
             print(f"[ALERT] Owner email notification failed: {e}")
 
@@ -168,7 +207,7 @@ def process_due_followups(crm: CRMEngine) -> int:
     sent_followups = 0
     for item in due:
         uid = item["company_uid"]
-        if crm.is_opted_out(uid) or item["status"] in ("REPLIED", "OPTED_OUT", "CONFIRMED_CLIENT"):
+        if crm.is_opted_out(uid) or item["status"] in ("REPLIED", "OPTED_OUT", "CONFIRMED_CLIENT", "INVALID_EMAIL"):
             continue
 
         window = evaluate_outreach_window(item["country_code"], item["timezone"], now_utc=now_utc)
@@ -179,8 +218,16 @@ def process_due_followups(crm: CRMEngine) -> int:
         if channel == "email" and item["followup_message"]:
             subj = f"Re: {item['personalized_subject']}"
             body = item["followup_message"]
-            if not is_clean_message(subj, body):
+            if not is_clean_message(subj, body, min_words=20):
                 continue
+
+            is_valid_email, reason = validate_email_deliverability(item["channel_value"])
+            if not is_valid_email:
+                print(f"[Bounce Protection] Skipping follow-up for {uid} ({item['channel_value']}): {reason}")
+                crm.mark_followup_status(item["fu_id"], "CANCELLED_INVALID_EMAIL")
+                crm.update_company_status(uid, "INVALID_EMAIL")
+                continue
+
             try:
                 send_email_smtp(item["channel_value"], subj, body)
                 crm.record_outreach_attempt(
@@ -192,22 +239,14 @@ def process_due_followups(crm: CRMEngine) -> int:
                     message_body=body,
                     delivery_status="SENT_FOLLOWUP_EMAIL",
                 )
-                db = crm._connect()
-                try:
-                    db.execute("UPDATE followup_schedule SET status = 'SENT' WHERE id = ?;", (item["fu_id"],))
-                finally:
-                    db.close()
+                crm.mark_followup_status(item["fu_id"], "SENT")
                 sent_followups += 1
                 time.sleep(random.randint(45, 70))
             except Exception as e:
                 print(f"[Follow-up] Failed for {uid}: {e}")
         else:
             # Non-email follow-ups are queued for human execution (never unauthorized automation)
-            db = crm._connect()
-            try:
-                db.execute("UPDATE followup_schedule SET status = 'QUEUED_HUMAN_ACTION' WHERE id = ?;", (item["fu_id"],))
-            finally:
-                db.close()
+            crm.mark_followup_status(item["fu_id"], "QUEUED_HUMAN_ACTION")
 
     return sent_followups
 
@@ -317,26 +356,25 @@ def main() -> None:
             break
 
         if not window["eligible_now"]:
-            db = crm._connect()
-            try:
-                db.execute(
-                    "UPDATE companies SET status = 'SCHEDULED', next_eligible_utc = ?, updated_at = ? WHERE company_uid = ?;",
-                    (window["next_eligible_utc"], crm._now_utc(), uid),
-                )
-            finally:
-                db.close()
+            crm.update_company_status(uid, "SCHEDULED", next_eligible_utc=str(window["next_eligible_utc"]))
             print(f"[Postponed] {comp['firm_name']} ({comp['country_code']}) -> {window['reason']}")
             continue
 
         channel = comp["primary_channel"]
         fu_day4_utc = next_business_days_utc(comp["country_code"], comp["timezone"], 4, now_utc)
-        fu_day9_utc = next_business_days_utc(comp["country_code"], comp["timezone"], 9, now_utc)
 
         if channel == "email":
             subj = comp["personalized_subject"]
             body = comp["personalized_message"]
             if not is_clean_message(subj, body):
                 continue
+
+            is_valid_email, reason = validate_email_deliverability(comp["channel_value"])
+            if not is_valid_email:
+                print(f"[Bounce Protection] Skipping {comp['firm_name']} ({comp['channel_value']}): {reason}")
+                crm.update_company_status(uid, "INVALID_EMAIL")
+                continue
+
             try:
                 send_email_smtp(comp["channel_value"], subj, body)
                 ok, _ = crm.record_outreach_attempt(
