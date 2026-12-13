@@ -40,7 +40,7 @@ def _get_genai_client() -> Optional[genai.Client]:
     return GENAI_CLIENT
 
 
-def validate_email_deliverability(email_addr: str) -> Tuple[bool, str]:
+def validate_email_deliverability(email_addr: str, lifetime: float = 5.0) -> Tuple[bool, str]:
     """
     Validates email syntax and checks domain MX (with RFC 5321 A-record fallback)
     to prevent bounces before queuing or sending.
@@ -54,7 +54,7 @@ def validate_email_deliverability(email_addr: str) -> Tuple[bool, str]:
         return False, f"Blocked placeholder domain: {domain}"
 
     try:
-        mx_answers = dns.resolver.resolve(domain, "MX", lifetime=4.0)
+        mx_answers = dns.resolver.resolve(domain, "MX", lifetime=lifetime)
         valid_mx = [
             str(rdata.exchange).strip()
             for rdata in mx_answers
@@ -65,7 +65,7 @@ def validate_email_deliverability(email_addr: str) -> Tuple[bool, str]:
         return False, f"Null MX record for {domain}"
     except dns.resolver.NoAnswer:
         try:
-            a_answers = dns.resolver.resolve(domain, "A", lifetime=4.0)
+            a_answers = dns.resolver.resolve(domain, "A", lifetime=lifetime)
             if list(a_answers):
                 return True, "A-record fallback verified"
             return False, f"No MX or A records for {domain}"
@@ -75,6 +75,12 @@ def validate_email_deliverability(email_addr: str) -> Tuple[bool, str]:
         return False, f"Domain does not exist or has no DNS servers: {domain}"
     except Exception as e:
         return False, f"DNS lookup error for {domain}: {e}"
+
+
+def has_valid_mx_record(email: str) -> bool:
+    """Returns True iff the email syntax is valid and its domain resolves valid MX/A mail records."""
+    ok, _ = validate_email_deliverability(email, lifetime=5.0)
+    return ok
 
 SEARCH_QUERIES = [
     '"environmental consulting" Houston TX contact',
@@ -398,10 +404,8 @@ def investigate_company_channels(base_url: str) -> Dict[str, Any]:
             continue
         if e_low.startswith(JUNK_EMAIL_PREFIXES):
             continue
-        if domain_root in e_low:
-            deliverable, _ = validate_email_deliverability(e)
-            if deliverable:
-                valid_emails.append(e)
+        if domain_root in e_low and has_valid_mx_record(e):
+            valid_emails.append(e)
 
     valid_emails.sort(
         key=lambda x: 1 if x.lower().startswith(("info@", "contact@", "office@", "support@", "inquiries@")) else 0

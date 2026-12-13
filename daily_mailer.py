@@ -38,6 +38,15 @@ def _is_transient_smtp_error(exc: Exception) -> bool:
     return False
 
 
+def _sanitize_error(exc: Exception, secret: str = "") -> str:
+    msg = f"{type(exc).__name__}"
+    if isinstance(exc, smtplib.SMTPResponseException):
+        msg = f"{msg}(code={exc.smtp_code})"
+    if secret and secret in msg:
+        msg = msg.replace(secret, "***")
+    return msg
+
+
 def send_email_smtp(
     to_email: str,
     subject: str,
@@ -55,6 +64,7 @@ def send_email_smtp(
 
     use_brevo = "brevosend.com" in smtp_user.lower()
     sender_email = owner_email if use_brevo else smtp_user
+    recipient_domain = to_email.split("@")[-1].lower() if "@" in to_email else "unknown"
 
     msg = MIMEText(body, "plain", "utf-8")
     msg["Subject"] = subject
@@ -79,7 +89,11 @@ def send_email_smtp(
             if attempt >= max_retries or not _is_transient_smtp_error(exc):
                 raise
             delay = base_delay * (2 ** attempt)
-            print(f"[SMTP Retry {attempt + 1}/{max_retries}] Transient error for {to_email}: {exc}. Backing off {delay:.1f}s...")
+            safe_err = _sanitize_error(exc, smtp_password)
+            print(
+                f"[SMTP Retry {attempt + 1}/{max_retries}] Transient error for domain {recipient_domain}: "
+                f"{safe_err}. Backing off {delay:.1f}s..."
+            )
             sleep_fn(delay)
 
     raise last_exc
@@ -94,7 +108,7 @@ def notify_owner(subject: str, message: str) -> None:
         try:
             send_email_smtp(owner_email, subject, message)
         except Exception as e:
-            print(f"[ALERT] Owner email notification failed: {e}")
+            print(f"[ALERT] Owner email notification failed: {_sanitize_error(e, smtp_password)}")
 
 
 def export_csv_views(crm: CRMEngine) -> None:
@@ -224,7 +238,7 @@ def process_due_followups(crm: CRMEngine) -> int:
 
             is_valid_email, reason = validate_email_deliverability(item["channel_value"])
             if not is_valid_email:
-                print(f"[Bounce Protection] Skipping follow-up for {uid} ({item['channel_value']}): {reason}")
+                print(f"[Bounce Protection] Skipping follow-up for {uid}: {reason}")
                 crm.mark_followup_status(item["fu_id"], "CANCELLED_INVALID_EMAIL")
                 crm.update_company_status(uid, "INVALID_EMAIL")
                 continue
@@ -244,7 +258,7 @@ def process_due_followups(crm: CRMEngine) -> int:
                 sent_followups += 1
                 time.sleep(random.randint(45, 70))
             except Exception as e:
-                print(f"[Follow-up] Failed for {uid}: {e}")
+                print(f"[Follow-up] Failed for {uid}: {_sanitize_error(e)}")
         else:
             # Non-email follow-ups are queued for human execution (never unauthorized automation)
             crm.mark_followup_status(item["fu_id"], "QUEUED_HUMAN_ACTION")
@@ -254,6 +268,9 @@ def process_due_followups(crm: CRMEngine) -> int:
 
 def main() -> None:
     crm = CRMEngine()
+    imported_legacy = crm.import_legacy_csv_domains()
+    if imported_legacy:
+        print(f"[Legacy Sync] Imported/updated {imported_legacy} historical domain(s) from CSV.")
 
     # 1. Always monitor replies, opt-outs & existing client support threads first
     inbox_stats = monitor_inbox(crm)
@@ -379,7 +396,7 @@ def main() -> None:
 
             is_valid_email, reason = validate_email_deliverability(comp["channel_value"])
             if not is_valid_email:
-                print(f"[Bounce Protection] Skipping {comp['firm_name']} ({comp['channel_value']}): {reason}")
+                print(f"[Bounce Protection] Skipping {comp['firm_name']} ({uid}): {reason}")
                 crm.update_company_status(uid, "INVALID_EMAIL")
                 continue
 
@@ -397,10 +414,10 @@ def main() -> None:
                 )
                 if ok:
                     engaged_today += 1
-                    print(f"[{engaged_today}/{effective_daily_limit}] Email sent to {comp['firm_name']} ({comp['channel_value']})")
+                    print(f"[{engaged_today}/{effective_daily_limit}] Email sent to {comp['firm_name']} ({uid})")
                     time.sleep(random.randint(50, 80))
             except Exception as e:
-                print(f"[Email Failed] {comp['firm_name']}: {e}")
+                print(f"[Email Failed] {comp['firm_name']} ({uid}): {_sanitize_error(e)}")
         else:
             # Compliant multi-channel handling: never automate unauthorized LinkedIn/form/phone blasts;
             # count toward the unified daily prospect cap and queue for human execution.

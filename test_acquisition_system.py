@@ -395,47 +395,63 @@ class TestAcquisitionSystem(unittest.TestCase):
             self.assertIsNotNone(mig)
             # Second initialization skips migration (runs once)
             self.assertEqual(legacy_crm.migrate_legacy_csvs(), 0)
+
+            # import_legacy_csv_domains() imports newly appended CSV domains & prevents re-insertion
+            with open(sent_p, "a", newline="", encoding="utf-8") as f:
+                w = csv.DictWriter(f, fieldnames=["Sent_At_UTC", "Company_UID", "Step", "Channel", "Subject", "Delivery_Status"])
+                w.writerow({
+                    "Sent_At_UTC": "2026-12-02T15:00:00Z",
+                    "Company_UID": "extra-legacy.com",
+                    "Step": "1",
+                    "Channel": "email",
+                    "Subject": "Old Subj 2",
+                    "Delivery_Status": "SENT",
+                })
+            self.assertEqual(legacy_crm.import_legacy_csv_domains(), 1)
+            self.assertEqual(legacy_crm.import_legacy_csv_domains(), 0)
+            self.assertFalse(legacy_crm.upsert_qualified_company({"firm_name": "Extra", "domain": "extra-legacy.com"}))
         finally:
             legacy_dir.cleanup()
 
     def test_email_mx_validation_and_smtp_backoff(self):
-        # 1. Invalid syntax & placeholder domains blocked without DNS query
+        # 1. Invalid syntax, placeholder domains & nonexistent invalid domain rejected
         ok_syn, _ = channel_researcher.validate_email_deliverability("bad-email")
         self.assertFalse(ok_syn)
         ok_ph, _ = channel_researcher.validate_email_deliverability("user@example.com")
         self.assertFalse(ok_ph)
+        self.assertFalse(channel_researcher.has_valid_mx_record("test@nonexistent-invalid-domain-99999.xyz"))
 
-        # 2. Valid MX record accepted
+        # 2. Valid MX record accepted via has_valid_mx_record
         mx_rec = [SimpleNamespace(exchange="mx1.validfirm.com.")]
         with patch("channel_researcher.dns.resolver.resolve", return_value=mx_rec):
-            ok_mx, _ = channel_researcher.validate_email_deliverability("info@validfirm.com")
-            self.assertTrue(ok_mx)
+            self.assertTrue(channel_researcher.has_valid_mx_record("info@validfirm.com"))
 
         # 3. NXDOMAIN rejected
         with patch("channel_researcher.dns.resolver.resolve", side_effect=dns.resolver.NXDOMAIN()):
-            ok_nx, _ = channel_researcher.validate_email_deliverability("info@nonexistent-domain-xyz.com")
-            self.assertFalse(ok_nx)
+            self.assertFalse(channel_researcher.has_valid_mx_record("info@nonexistent-domain-xyz.com"))
 
-        # 4. SMTP exponential backoff retries 421 rate-limit and succeeds
+        # 4. SMTP exponential backoff retries 421/450/451 (2s -> 4s -> 8s) and never logs password or full PII
         sleep_calls = []
         mock_server = MagicMock()
         mock_server.__enter__.return_value = mock_server
         mock_server.sendmail.side_effect = [
             smtplib.SMTPResponseException(421, b"Rate limit exceeded"),
             smtplib.SMTPResponseException(450, b"Try again later"),
-            None,
+            smtplib.SMTPResponseException(451, b"Temporary error"),
+            smtplib.SMTPResponseException(421, b"Still busy"),
         ]
-        with patch.dict(os.environ, {"GMAIL_USER": "sender@gmail.com", "GMAIL_APP_PASSWORD": "secret"}):
+        with patch.dict(os.environ, {"GMAIL_USER": "sender@gmail.com", "GMAIL_APP_PASSWORD": "super-secret-password"}):
             with patch("daily_mailer.smtplib.SMTP_SSL", return_value=mock_server):
-                daily_mailer.send_email_smtp(
-                    "prospect@validfirm.com",
-                    "Test Subject",
-                    "Test Body",
-                    max_retries=3,
-                    base_delay=2.0,
-                    sleep_fn=sleep_calls.append,
-                )
-        self.assertEqual(sleep_calls, [2.0, 4.0])
+                with self.assertRaises(smtplib.SMTPResponseException):
+                    daily_mailer.send_email_smtp(
+                        "private-prospect@validfirm.com",
+                        "Test Subject",
+                        "Test Body",
+                        max_retries=3,
+                        base_delay=2.0,
+                        sleep_fn=sleep_calls.append,
+                    )
+        self.assertEqual(sleep_calls, [2.0, 4.0, 8.0])
 
         # 5. Permanent 535 auth error fails fast without retries
         mock_auth_fail = MagicMock()

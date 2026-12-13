@@ -384,6 +384,121 @@ class CRMEngine:
                 return uid
         return ""
 
+    def _ingest_csv_files(
+        self,
+        conn: sqlite3.Connection,
+        sent_path: Optional[str],
+        hunted_path: Optional[str],
+        now: str,
+    ) -> int:
+        imported = 0
+        if sent_path and os.path.exists(sent_path):
+            with open(sent_path, "r", encoding="utf-8", errors="replace", newline="") as f:
+                for row in csv.DictReader(f):
+                    uid = self._extract_csv_domain(row)
+                    if not uid:
+                        continue
+                    channel = (row.get("Channel") or row.get("channel") or "email").strip().lower() or "email"
+                    sent_at = (row.get("Sent_At_UTC") or row.get("sent_at_utc") or now).strip() or now
+                    cur = conn.execute(
+                        """
+                        INSERT OR IGNORE INTO companies (
+                            company_uid, firm_name, domain, primary_channel,
+                            status, next_eligible_utc, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, 'CONTACTED', ?, ?, ?);
+                        """,
+                        (uid, uid, uid, channel, sent_at, sent_at, now),
+                    )
+                    if cur.rowcount > 0:
+                        imported += 1
+                    else:
+                        upd = conn.execute(
+                            """
+                            UPDATE companies
+                            SET status = 'CONTACTED', updated_at = ?
+                            WHERE company_uid = ? AND status IN ('QUALIFIED', 'SCHEDULED', 'SKIPPED');
+                            """,
+                            (now, uid),
+                        )
+                        if upd.rowcount > 0:
+                            imported += 1
+
+        if hunted_path and os.path.exists(hunted_path):
+            with open(hunted_path, "r", encoding="utf-8", errors="replace", newline="") as f:
+                for row in csv.DictReader(f):
+                    uid = self._extract_csv_domain(row)
+                    if not uid:
+                        continue
+                    raw_status = (row.get("Status") or row.get("status") or "").strip().upper()
+                    if raw_status in ("CONTACTED", "SENT"):
+                        mapped_status = "CONTACTED"
+                    elif raw_status == "OPTED_OUT":
+                        mapped_status = "OPTED_OUT"
+                    elif raw_status == "CONFIRMED_CLIENT":
+                        mapped_status = "CONFIRMED_CLIENT"
+                    else:
+                        mapped_status = "SKIPPED"
+
+                    firm_name = (row.get("Firm_Name") or row.get("firm_name") or uid).strip() or uid
+                    country = (row.get("Country") or row.get("country_code") or "US").strip() or "US"
+                    tz = (row.get("Timezone") or row.get("timezone") or "America/Chicago").strip() or "America/Chicago"
+                    try:
+                        q_score = int(float(row.get("Quality_Score") or row.get("quality_score") or 60))
+                    except ValueError:
+                        q_score = 60
+                    p_channel = (row.get("Primary_Channel") or row.get("primary_channel") or "email").strip() or "email"
+                    c_val = (row.get("Channel_Value") or row.get("channel_value") or "").strip()
+                    c_person = (row.get("Contact_Person") or row.get("contact_person") or "").strip()
+                    next_elig = (row.get("Next_Eligible_UTC") or row.get("next_eligible_utc") or now).strip() or now
+
+                    cur = conn.execute(
+                        """
+                        INSERT OR IGNORE INTO companies (
+                            company_uid, firm_name, domain, country_code, timezone,
+                            quality_score, primary_channel, channel_value, contact_person,
+                            status, next_eligible_utc, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                        """,
+                        (
+                            uid, firm_name, uid, country, tz, q_score,
+                            p_channel, c_val, c_person, mapped_status, next_elig, now, now,
+                        ),
+                    )
+                    if cur.rowcount > 0:
+                        imported += 1
+
+        return imported
+
+    def import_legacy_csv_domains(
+        self,
+        sent_csv: Optional[str] = None,
+        hunted_csv: Optional[str] = None,
+    ) -> int:
+        """
+        Idempotently imports historical domains from sent_clients.csv and hunted_clients.csv
+        into crm_state.db so previously contacted/hunted domains are never re-inserted or emailed.
+        """
+        sent_path = sent_csv if sent_csv is not None else self.sent_csv_path
+        hunted_path = hunted_csv if hunted_csv is not None else self.hunted_csv_path
+        conn = self._connect()
+        now = self._now_utc()
+        imported = 0
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            imported = self._ingest_csv_files(conn, sent_path, hunted_path, now)
+            if conn.in_transaction:
+                conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
+            raise
+        finally:
+            conn.close()
+
+        if imported > 0:
+            self.export_backup()
+        return imported
+
     def migrate_legacy_csvs(self) -> int:
         """
         One-time migration guard: imports historical domains from sent_clients.csv
@@ -403,82 +518,7 @@ class CRMEngine:
                 return 0
 
             conn.execute("BEGIN IMMEDIATE;")
-
-            if self.sent_csv_path and os.path.exists(self.sent_csv_path):
-                with open(self.sent_csv_path, "r", encoding="utf-8", errors="replace", newline="") as f:
-                    for row in csv.DictReader(f):
-                        uid = self._extract_csv_domain(row)
-                        if not uid:
-                            continue
-                        channel = (row.get("Channel") or row.get("channel") or "email").strip().lower() or "email"
-                        sent_at = (row.get("Sent_At_UTC") or row.get("sent_at_utc") or now).strip() or now
-                        cur = conn.execute(
-                            """
-                            INSERT OR IGNORE INTO companies (
-                                company_uid, firm_name, domain, primary_channel,
-                                status, next_eligible_utc, created_at, updated_at
-                            ) VALUES (?, ?, ?, ?, 'CONTACTED', ?, ?, ?);
-                            """,
-                            (uid, uid, uid, channel, sent_at, sent_at, now),
-                        )
-                        if cur.rowcount > 0:
-                            imported += 1
-                        else:
-                            upd = conn.execute(
-                                """
-                                UPDATE companies
-                                SET status = 'CONTACTED', updated_at = ?
-                                WHERE company_uid = ? AND status IN ('QUALIFIED', 'SCHEDULED', 'SKIPPED');
-                                """,
-                                (now, uid),
-                            )
-                            if upd.rowcount > 0:
-                                imported += 1
-
-            if self.hunted_csv_path and os.path.exists(self.hunted_csv_path):
-                with open(self.hunted_csv_path, "r", encoding="utf-8", errors="replace", newline="") as f:
-                    for row in csv.DictReader(f):
-                        uid = self._extract_csv_domain(row)
-                        if not uid:
-                            continue
-                        raw_status = (row.get("Status") or row.get("status") or "").strip().upper()
-                        if raw_status in ("CONTACTED", "SENT"):
-                            mapped_status = "CONTACTED"
-                        elif raw_status == "OPTED_OUT":
-                            mapped_status = "OPTED_OUT"
-                        elif raw_status == "CONFIRMED_CLIENT":
-                            mapped_status = "CONFIRMED_CLIENT"
-                        else:
-                            mapped_status = "SKIPPED"
-
-                        firm_name = (row.get("Firm_Name") or row.get("firm_name") or uid).strip() or uid
-                        country = (row.get("Country") or row.get("country_code") or "US").strip() or "US"
-                        tz = (row.get("Timezone") or row.get("timezone") or "America/Chicago").strip() or "America/Chicago"
-                        try:
-                            q_score = int(float(row.get("Quality_Score") or row.get("quality_score") or 60))
-                        except ValueError:
-                            q_score = 60
-                        p_channel = (row.get("Primary_Channel") or row.get("primary_channel") or "email").strip() or "email"
-                        c_val = (row.get("Channel_Value") or row.get("channel_value") or "").strip()
-                        c_person = (row.get("Contact_Person") or row.get("contact_person") or "").strip()
-                        next_elig = (row.get("Next_Eligible_UTC") or row.get("next_eligible_utc") or now).strip() or now
-
-                        cur = conn.execute(
-                            """
-                            INSERT OR IGNORE INTO companies (
-                                company_uid, firm_name, domain, country_code, timezone,
-                                quality_score, primary_channel, channel_value, contact_person,
-                                status, next_eligible_utc, created_at, updated_at
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-                            """,
-                            (
-                                uid, firm_name, uid, country, tz, q_score,
-                                p_channel, c_val, c_person, mapped_status, next_elig, now, now,
-                            ),
-                        )
-                        if cur.rowcount > 0:
-                            imported += 1
-
+            imported = self._ingest_csv_files(conn, self.sent_csv_path, self.hunted_csv_path, now)
             conn.execute(
                 "INSERT OR IGNORE INTO schema_migrations (migration_name, applied_at_utc) VALUES (?, ?);",
                 (migration_key, now),
