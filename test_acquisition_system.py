@@ -455,6 +455,69 @@ class TestAcquisitionSystem(unittest.TestCase):
                     )
         self.assertEqual(auth_sleeps, [])
 
+    def test_kuwait_oman_gcc_calendar_and_crtsh_discovery(self):
+        # 1. TLD detection for Kuwait & Oman (+ BH, QA, phone, cities)
+        self.assertEqual(detect_country_and_timezone("example.com.kw"), ("KW", "Asia/Kuwait"))
+        self.assertEqual(detect_country_and_timezone("example.com.om"), ("OM", "Asia/Muscat"))
+        self.assertEqual(detect_country_and_timezone("example.com.bh"), ("BH", "Asia/Bahrain"))
+        self.assertEqual(detect_country_and_timezone("example.com.qa"), ("QA", "Asia/Qatar"))
+        self.assertEqual(detect_country_and_timezone("gulfco.com", phone="+965 2222 1111"), ("KW", "Asia/Kuwait"))
+        self.assertEqual(detect_country_and_timezone("omanbiz.com", phone="+968 2400 1111"), ("OM", "Asia/Muscat"))
+        self.assertEqual(detect_country_and_timezone("biz.com", site_text="Located in Shuwaikh Industrial"), ("KW", "Asia/Kuwait"))
+        self.assertEqual(detect_country_and_timezone("biz.com", site_text="Port of Duqm Operations"), ("OM", "Asia/Muscat"))
+
+        # 2. Friday 10:00 UTC (2026-12-11) -> Local weekend for KW & OM
+        fri_utc = datetime(2026, 12, 11, 10, 0, tzinfo=timezone.utc)
+        res_kw_fri = evaluate_outreach_window("KW", "Asia/Kuwait", now_utc=fri_utc)
+        res_om_fri = evaluate_outreach_window("OM", "Asia/Muscat", now_utc=fri_utc)
+        self.assertFalse(res_kw_fri["eligible_now"])
+        self.assertEqual(res_kw_fri["reason"], "Local weekend")
+        self.assertFalse(res_om_fri["eligible_now"])
+        self.assertEqual(res_om_fri["reason"], "Local weekend")
+
+        # 3. Sunday 07:00 UTC (2026-12-13 -> 10:00 Kuwait / 11:00 Muscat) -> Eligible business hours
+        sun_utc = datetime(2026, 12, 13, 7, 0, tzinfo=timezone.utc)
+        res_kw_sun = evaluate_outreach_window("KW", "Asia/Kuwait", now_utc=sun_utc)
+        res_om_sun = evaluate_outreach_window("OM", "Asia/Muscat", now_utc=sun_utc)
+        self.assertTrue(res_kw_sun["eligible_now"])
+        self.assertTrue(res_om_sun["eligible_now"])
+
+        # 4. TARGET_MARKETS parsing
+        with patch.dict(os.environ, {"TARGET_MARKETS": "KW, OM, US, INVALID"}):
+            self.assertEqual(channel_researcher.get_target_markets(), ["KW", "OM", "US"])
+        self.assertIn("KW", channel_researcher.MARKET_SEARCH_QUERIES)
+        self.assertIn("OM", channel_researcher.MARKET_SEARCH_QUERIES)
+
+        # 5. Lawful crt.sh domain discovery + 1.5s rate limiting
+        kw_resp = MagicMock(status_code=200)
+        kw_resp.json.return_value = [
+            {"entry_timestamp": "2026-12-12T08:00:00", "common_name": "*.newtech.com.kw", "name_value": "newtech.com.kw\nwww.newtech.com.kw"},
+            {"entry_timestamp": "2026-12-11T08:00:00", "common_name": "ministry.gov.kw", "name_value": "ministry.gov.kw"},
+        ]
+        om_resp = MagicMock(status_code=200)
+        om_resp.json.return_value = [
+            {"entry_timestamp": "2026-12-12T09:00:00", "common_name": "mail.sohareng.com.om", "name_value": "sohareng.com.om"},
+        ]
+        crt_sleeps = []
+        with patch("channel_researcher.requests.get", side_effect=[kw_resp, om_resp]):
+            crt_domains = channel_researcher.discover_recent_crtsh_domains(
+                tlds=(".com.kw", ".com.om"),
+                max_domains=10,
+                sleep_fn=crt_sleeps.append,
+            )
+        self.assertEqual(crt_sleeps, [1.5])
+        urls = [u for u, _ in crt_domains]
+        self.assertIn("https://newtech.com.kw", urls)
+        self.assertIn("https://sohareng.com.om", urls)
+        self.assertFalse(any("gov.kw" in u for u in urls))
+
+        # 6. robots.txt respect
+        channel_researcher._ROBOTS_CACHE.clear()
+        robots_resp = MagicMock(status_code=200, text="User-agent: *\nDisallow: /private\n")
+        with patch("channel_researcher.requests.get", return_value=robots_resp):
+            self.assertTrue(channel_researcher.is_url_allowed_by_robots("https://newtech.com.kw/contact"))
+            self.assertFalse(channel_researcher.is_url_allowed_by_robots("https://newtech.com.kw/private/admin"))
+
 
 if __name__ == "__main__":
     unittest.main()

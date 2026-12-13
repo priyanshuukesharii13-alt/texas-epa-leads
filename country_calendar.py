@@ -23,6 +23,10 @@ COUNTRY_PROFILES: Dict[str, Tuple[str, str, Tuple[int, ...]]] = {
     "IN": ("IN", "Asia/Kolkata", (5, 6)),
     "AE": ("AE", "Asia/Dubai", (5, 6)),
     "SA": ("SA", "Asia/Riyadh", (4, 5)),  # Saudi Arabia: Fri-Sat weekend
+    "KW": ("KW", "Asia/Kuwait", (4, 5)),  # Kuwait: Fri-Sat weekend
+    "OM": ("OM", "Asia/Muscat", (4, 5)),  # Oman: Fri-Sat weekend
+    "BH": ("BH", "Asia/Bahrain", (4, 5)),  # Bahrain: Fri-Sat weekend
+    "QA": ("QA", "Asia/Qatar", (4, 5)),   # Qatar: Fri-Sat weekend
     "ZA": ("ZA", "Africa/Johannesburg", (5, 6)),
     "MX": ("MX", "America/Mexico_City", (5, 6)),
     "BR": ("BR", "America/Sao_Paulo", (5, 6)),
@@ -45,8 +49,10 @@ US_STATE_TIMEZONES = {
 TLD_TO_COUNTRY = {
     ".uk": "GB", ".co.uk": "GB", ".ca": "CA", ".de": "DE", ".fr": "FR",
     ".nl": "NL", ".au": "AU", ".com.au": "AU", ".nz": "NZ", ".sg": "SG",
-    ".in": "IN", ".co.in": "IN", ".ae": "AE", ".sa": "SA", ".za": "ZA",
-    ".mx": "MX", ".br": "BR", ".us": "US",
+    ".in": "IN", ".co.in": "IN", ".ae": "AE", ".sa": "SA",
+    ".kw": "KW", ".com.kw": "KW", ".om": "OM", ".com.om": "OM",
+    ".bh": "BH", ".com.bh": "BH", ".qa": "QA", ".com.qa": "QA",
+    ".za": "ZA", ".mx": "MX", ".br": "BR", ".us": "US",
 }
 
 # Fallback fixed public holidays (MM-DD) when `holidays` package is unavailable
@@ -58,6 +64,10 @@ FALLBACK_HOLIDAYS = {
     "AU": {"01-01", "01-26", "04-25", "12-25", "12-26"},
     "IN": {"01-26", "08-15", "10-02", "12-25"},
     "AE": {"01-01", "12-02", "12-03"},
+    "KW": {"01-01", "02-25", "02-26"},
+    "OM": {"01-01", "11-18", "11-19"},
+    "BH": {"01-01", "05-01", "12-16", "12-17"},
+    "QA": {"12-18"},
 }
 
 
@@ -82,7 +92,8 @@ def detect_country_and_timezone(
     phone_prefixes = [
         ("+44", "GB"), ("+49", "DE"), ("+33", "FR"), ("+31", "NL"),
         ("+61", "AU"), ("+64", "NZ"), ("+65", "SG"), ("+91", "IN"),
-        ("+971", "AE"), ("+966", "SA"), ("+27", "ZA"), ("+52", "MX"), ("+55", "BR"),
+        ("+971", "AE"), ("+966", "SA"), ("+965", "KW"), ("+968", "OM"),
+        ("+973", "BH"), ("+974", "QA"), ("+27", "ZA"), ("+52", "MX"), ("+55", "BR"),
     ]
     for pref, iso in phone_prefixes:
         if clean_phone.startswith(pref):
@@ -101,6 +112,10 @@ def detect_country_and_timezone(
         ("GERMANY", "DE"), ("BERLIN", "DE"), ("MUNICH", "DE"), ("FRANKFURT", "DE"),
         ("SYDNEY", "AU"), ("MELBOURNE", "AU"), ("BRISBANE", "AU"), ("PERTH", "AU"),
         ("DUBAI", "AE"), ("ABU DHABI", "AE"), ("SINGAPORE", "SG"),
+        ("KUWAIT CITY", "KW"), ("SHUWAIKH", "KW"), ("KUWAIT", "KW"),
+        ("MUSCAT", "OM"), ("SOHAR", "OM"), ("DUQM", "OM"), ("SALALAH", "OM"), ("OMAN", "OM"),
+        ("MANAMA", "BH"), ("BAHRAIN", "BH"),
+        ("DOHA", "QA"), ("QATAR", "QA"),
         ("BENGALURU", "IN"), ("MUMBAI", "IN"), ("NEW DELHI", "IN"), ("HYDERABAD", "IN"),
     ]
     upper_full = text_up.upper()

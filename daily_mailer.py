@@ -12,6 +12,7 @@ from crm_engine import CRMEngine, HARD_MAX_DAILY_LIMIT
 from country_calendar import evaluate_outreach_window, next_business_days_utc
 from channel_researcher import (
     discover_qualified_prospects,
+    get_target_markets,
     is_clean_message,
     validate_email_deliverability,
 )
@@ -282,27 +283,30 @@ def main() -> None:
     followups_sent = process_due_followups(crm)
     print(f"[Follow-ups] Sent {followups_sent} due follow-up(s).")
 
-    # 4. Load regulatory intelligence leads context
-    if not os.path.exists(LEADS_FILE):
-        print(f"{LEADS_FILE} not found.")
-        export_csv_views(crm)
-        crm.export_dashboard()
-        return
+    # 4. Load regulatory intelligence leads context & active target markets
+    target_markets = get_target_markets()
+    print(f"[Markets] Target markets: {', '.join(target_markets)}")
 
-    leads_df = pd.read_csv(LEADS_FILE)
-    if leads_df.empty:
-        print(f"{LEADS_FILE} is empty.")
-        export_csv_views(crm)
-        crm.export_dashboard()
-        return
+    leads_context = ""
+    if os.path.exists(LEADS_FILE):
+        leads_df = pd.read_csv(LEADS_FILE)
+        if not leads_df.empty:
+            rows = leads_df.head(8).to_dict(orient="records")
+            leads_context = "\n".join(
+                [
+                    " | ".join([str(v).strip() for v in r.values() if str(v).strip() and str(v).lower() != "nan"][:4])
+                    for r in rows
+                ]
+            )
 
-    rows = leads_df.head(8).to_dict(orient="records")
-    leads_context = "\n".join(
-        [
-            " | ".join([str(v).strip() for v in r.values() if str(v).strip() and str(v).lower() != "nan"][:4])
-            for r in rows
-        ]
-    )
+    if not leads_context:
+        if any(m in target_markets for m in ("KW", "OM")):
+            leads_context = "Active GCC/Texas industrial, EHS, and regulatory compliance expansion intelligence."
+        else:
+            print(f"{LEADS_FILE} not found or empty.")
+            export_csv_views(crm)
+            crm.export_dashboard()
+            return
 
     state = crm.get_state()
     effective_daily_limit = min(int(state["daily_limit"]), HARD_MAX_DAILY_LIMIT)
@@ -322,6 +326,7 @@ def main() -> None:
             known_domains=known_domains,
             leads_context=leads_context,
             target_pool_size=effective_daily_limit + 4,
+            target_markets=target_markets,
         )
         for p in new_prospects:
             crm.upsert_qualified_company(p)

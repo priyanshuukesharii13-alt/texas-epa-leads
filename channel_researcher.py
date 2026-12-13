@@ -6,7 +6,8 @@ import random
 import requests
 from bs4 import BeautifulSoup
 from urllib.parse import urlparse, urljoin
-from typing import Dict, Any, List, Tuple, Optional, Callable
+from urllib.robotparser import RobotFileParser
+from typing import Dict, Any, List, Tuple, Optional, Callable, Sequence
 import dns.resolver
 from google import genai
 from google.genai import types
@@ -92,6 +93,26 @@ SEARCH_QUERIES = [
     '"spcc" environmental compliance consulting Texas',
 ]
 
+MARKET_SEARCH_QUERIES: Dict[str, List[str]] = {
+    "KW": [
+        '"Kuwait City" environmental consulting OR EHS contact',
+        '"Shuwaikh" industrial engineering OR contracting company Kuwait contact',
+        'site:.com.kw "Kuwait" engineering consulting OR compliance contact',
+        'site:.com.kw "Kuwait City" new company services contact',
+        '"Ahmadi" oilfield OR environmental services Kuwait contact',
+    ],
+    "OM": [
+        '"Muscat" environmental consulting OR EHS Oman contact',
+        '"Sohar" industrial OR engineering services Oman contact',
+        '"Duqm" logistics OR industrial engineering Oman contact',
+        '"Salalah" engineering OR compliance consulting Oman contact',
+        'site:.com.om "Muscat" company services contact',
+    ],
+    "US": SEARCH_QUERIES,
+}
+
+_ROBOTS_CACHE: Dict[str, Optional[RobotFileParser]] = {}
+
 BLACKLIST_DOMAINS = {
     "aecom.com", "jacobs.com", "terracon.com", "swca.com", "trccompanies.com",
     "anteagroup.com", "erm.com", "arcadis.com", "stantec.com", "wsp.com",
@@ -132,6 +153,120 @@ def is_valid_boutique_site(url: str, title: str = "") -> bool:
     if any(bad_word in title.lower() for bad_word in SKIP_TITLE_WORDS):
         return False
     return True
+
+
+def get_target_markets(target_markets: Optional[Sequence[str]] = None) -> List[str]:
+    if target_markets is not None:
+        raw_items = [str(m).strip().upper() for m in target_markets if str(m).strip()]
+    else:
+        raw_env = os.environ.get("TARGET_MARKETS", "KW,OM,US")
+        raw_items = [m.strip().upper() for m in raw_env.split(",") if m.strip()]
+    supported = [m for m in raw_items if m in MARKET_SEARCH_QUERIES]
+    return supported or ["KW", "OM", "US"]
+
+
+def is_url_allowed_by_robots(url: str, user_agent: str = "*") -> bool:
+    """Checks target domain's robots.txt (cached per host) before crawling public pages."""
+    parsed = urlparse(url)
+    if not parsed.scheme or not parsed.netloc:
+        return False
+    root_url = f"{parsed.scheme}://{parsed.netloc}"
+    if root_url not in _ROBOTS_CACHE:
+        robots_url = f"{root_url}/robots.txt"
+        try:
+            resp = requests.get(
+                robots_url,
+                headers={"User-Agent": "Mozilla/5.0 (compatible; ComplianceResearchBot/1.0)"},
+                timeout=5,
+            )
+            if resp.status_code in (401, 403):
+                rp = RobotFileParser()
+                rp.parse(["User-agent: *", "Disallow: /"])
+                _ROBOTS_CACHE[root_url] = rp
+            elif resp.status_code == 200:
+                rp = RobotFileParser()
+                rp.parse(resp.text.splitlines())
+                _ROBOTS_CACHE[root_url] = rp
+            else:
+                _ROBOTS_CACHE[root_url] = None
+        except Exception:
+            _ROBOTS_CACHE[root_url] = None
+
+    cached_rp = _ROBOTS_CACHE.get(root_url)
+    if cached_rp is None:
+        return True
+    return cached_rp.can_fetch(user_agent, url)
+
+
+def discover_recent_crtsh_domains(
+    tlds: Sequence[str] = (".com.kw", ".com.om"),
+    max_domains: int = 20,
+    timeout: int = 12,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> List[Tuple[str, str]]:
+    """
+    Lawfully queries public Certificate Transparency logs (crt.sh) for recently
+    SSL-certified business domains in target markets (e.g. .com.kw, .com.om).
+    """
+    discovered: List[Tuple[str, str]] = []
+    seen_domains = set()
+    headers = {"User-Agent": "Mozilla/5.0 (compatible; ComplianceResearchBot/1.0)"}
+
+    for idx, tld in enumerate(tlds):
+        clean_tld = tld.strip().lower()
+        if not clean_tld.startswith("."):
+            clean_tld = f".{clean_tld}"
+        if idx > 0:
+            sleep_fn(1.5)
+
+        try:
+            url = f"https://crt.sh/?q=%{clean_tld}&output=json"
+            resp = requests.get(url, headers=headers, timeout=timeout)
+            if resp.status_code != 200:
+                continue
+            entries = resp.json()
+            if not isinstance(entries, list):
+                continue
+
+            entries.sort(
+                key=lambda e: str(e.get("entry_timestamp") or e.get("not_before") or ""),
+                reverse=True,
+            )
+
+            for entry in entries:
+                if len(discovered) >= max_domains:
+                    break
+                raw_names = []
+                if entry.get("common_name"):
+                    raw_names.append(str(entry["common_name"]))
+                if entry.get("name_value"):
+                    raw_names.extend(str(entry["name_value"]).splitlines())
+
+                for candidate in raw_names:
+                    dom = candidate.strip().lower().lstrip("*.")
+                    if dom.startswith("www."):
+                        dom = dom[4:]
+                    if not dom or not dom.endswith(clean_tld) or " " in dom:
+                        continue
+                    # Prefer root business domain (label.com.kw / label.com.om)
+                    parts = dom.split(".")
+                    if len(parts) > 3:
+                        dom = ".".join(parts[-3:])
+                    if dom in seen_domains:
+                        continue
+                    candidate_url = f"https://{dom}"
+                    if not is_valid_boutique_site(candidate_url, dom):
+                        continue
+                    seen_domains.add(dom)
+                    firm_label = dom.split(".")[0].replace("-", " ").title()
+                    discovered.append((candidate_url, firm_label))
+                    if len(discovered) >= max_domains:
+                        break
+        except Exception as e:
+            print(f"[crt.sh] Lookup error for {clean_tld}: {e}")
+            continue
+
+    return discovered
 
 
 def clean_firm_name(raw_title: str, domain: str) -> str:
@@ -200,9 +335,12 @@ def investigate_company_channels(base_url: str) -> Dict[str, Any]:
 
     for page_url in pages:
         try:
+            if not is_url_allowed_by_robots(page_url):
+                continue
             resp = requests.get(page_url, headers=headers, timeout=8)
             if resp.status_code != 200:
                 continue
+            time.sleep(0.25)
             soup = BeautifulSoup(resp.text, "html.parser")
 
             # Remove script/style noise
@@ -509,19 +647,30 @@ def discover_qualified_prospects(
     known_domains: set,
     leads_context: str,
     target_pool_size: int = 12,
+    target_markets: Optional[Sequence[str]] = None,
 ) -> List[Dict[str, Any]]:
     """Discovers, researches, scores, and sorts prospects by quality score descending."""
-    queries = list(SEARCH_QUERIES)
+    active_markets = get_target_markets(target_markets)
+    queries: List[str] = []
+    for market in active_markets:
+        queries.extend(MARKET_SEARCH_QUERIES.get(market, []))
     random.shuffle(queries)
+
     candidates: List[Dict[str, Any]] = []
     seen_this_run = set(known_domains)
 
-    for query in queries:
-        if len(candidates) >= target_pool_size:
-            break
-        results = search_candidate_urls(query)
-        time.sleep(1.5)
+    # Seed newly SSL-certified GCC business domains lawfully via crt.sh
+    gcc_tlds: List[str] = []
+    if "KW" in active_markets:
+        gcc_tlds.append(".com.kw")
+    if "OM" in active_markets:
+        gcc_tlds.append(".com.om")
 
+    seed_batches: List[List[Tuple[str, str]]] = []
+    if gcc_tlds:
+        seed_batches.append(discover_recent_crtsh_domains(tlds=gcc_tlds, max_domains=target_pool_size * 2))
+
+    def _process_candidate_batch(results: List[Tuple[str, str]]) -> None:
         for url, raw_title in results:
             if len(candidates) >= target_pool_size:
                 break
@@ -566,6 +715,18 @@ def discover_qualified_prospects(
                     "next_eligible_utc": window["next_eligible_utc"],
                 }
             )
+
+    for batch in seed_batches:
+        if len(candidates) >= target_pool_size:
+            break
+        _process_candidate_batch(batch)
+
+    for query in queries:
+        if len(candidates) >= target_pool_size:
+            break
+        results = search_candidate_urls(query)
+        time.sleep(1.5)
+        _process_candidate_batch(results)
 
     # Prioritize highest quality prospects first
     candidates.sort(key=lambda x: x["quality_score"], reverse=True)
