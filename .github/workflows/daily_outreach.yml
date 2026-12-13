@@ -75,6 +75,7 @@ jobs:
           COMMAND_AUTH_TOKEN: ${{ secrets.COMMAND_AUTH_TOKEN }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TARGET_MARKETS: 'KW,OM'
         run: |
           python daily_mailer.py
 
@@ -101,6 +102,7 @@ jobs:
           OWNER_NOTIFY_EMAIL: ${{ secrets.OWNER_NOTIFY_EMAIL }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TARGET_MARKETS: 'KW,OM'
         run: |
           python - <<'PY'
           import os
