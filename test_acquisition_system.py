@@ -208,6 +208,35 @@ class TestAcquisitionSystem(unittest.TestCase):
         self.assertIn("Reply STOP to opt out.", result["followup_message"])
         self.assertEqual(fake_client.models.generate_content.call_count, 2)
 
+        # 4. 3-attempt exponential backoff on transient API errors -> fallback to gemma-4-26b-a4b-it
+        backoff_client = MagicMock()
+        backoff_client.models.generate_content.side_effect = [
+            RuntimeError("429 Resource Exhausted"),
+            RuntimeError("503 Unavailable"),
+            RuntimeError("503 Unavailable"),
+            SimpleNamespace(candidates=[SimpleNamespace(content=SimpleNamespace(parts=[SimpleNamespace(thought=False, text=good_payload)]))]),
+        ]
+        backoff_sleeps = []
+        with patch.object(channel_researcher, "_get_genai_client", return_value=backoff_client):
+            fallback_res = channel_researcher.research_and_personalize(
+                "Texas Enviro",
+                channel_profile,
+                "Sample lead",
+                max_attempts=3,
+                base_delay=1.5,
+                sleep_fn=backoff_sleeps.append,
+            )
+        self.assertEqual(fallback_res["quality_score"], 90)
+        self.assertEqual(backoff_sleeps, [1.5, 3.0])
+        self.assertEqual(backoff_client.models.generate_content.call_count, 4)
+        self.assertEqual(
+            backoff_client.models.generate_content.call_args_list[-1].kwargs["model"],
+            "gemma-4-26b-a4b-it",
+        )
+        self.assertIsNone(
+            backoff_client.models.generate_content.call_args_list[-1].kwargs["config"].response_mime_type
+        )
+
     def test_reply_monitor_opt_out_and_followup_cancellation(self):
         # Seed two prospects with pending Day-4 follow-ups
         for domain in ("alphaenv.com", "betaehs.com"):

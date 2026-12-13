@@ -6,7 +6,7 @@ import random
 import requests
 from bs4 import BeautifulSoup
 from urllib.parse import urlparse, urljoin
-from typing import Dict, Any, List, Tuple, Optional
+from typing import Dict, Any, List, Tuple, Optional, Callable
 import dns.resolver
 from google import genai
 from google.genai import types
@@ -19,6 +19,7 @@ except ImportError:
     from duckduckgo_search import DDGS
 
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+GENAI_CLIENT = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
 DISPOSABLE_OR_PLACEHOLDER_DOMAINS = {
     "example.com", "example.org", "example.net", "test.com", "invalid",
@@ -28,10 +29,14 @@ DISPOSABLE_OR_PLACEHOLDER_DOMAINS = {
 
 
 def _get_genai_client() -> Optional[genai.Client]:
+    global GENAI_CLIENT
+    if GENAI_CLIENT is not None:
+        return GENAI_CLIENT
     api_key = os.environ.get("GEMINI_API_KEY", "").strip() or GEMINI_API_KEY
     if not api_key:
         return None
-    return genai.Client(api_key=api_key)
+    GENAI_CLIENT = genai.Client(api_key=api_key)
+    return GENAI_CLIENT
 
 
 def validate_email_deliverability(email_addr: str) -> Tuple[bool, str]:
@@ -360,7 +365,7 @@ def ensure_opt_out_footer(text: str) -> str:
 def is_clean_message(
     subject: str,
     body: str,
-    min_words: int = 30,
+    min_words: int = 15,
     max_words: int = 105,
     require_opt_out: bool = False,
 ) -> bool:
@@ -422,6 +427,9 @@ def research_and_personalize(
     firm_name: str,
     channel_profile: Dict[str, Any],
     leads_context: str,
+    max_attempts: int = 3,
+    base_delay: float = 1.5,
+    sleep_fn: Callable[[float], None] = time.sleep,
 ) -> Dict[str, Any]:
     """
     Performs deep company research & generates problem-matched, compliant outreach
@@ -472,25 +480,27 @@ Return ONLY valid JSON with these exact keys:
 """
 
     for model_name in ("gemini-3.5-flash-lite", "gemma-4-26b-a4b-it"):
-        try:
-            config_kwargs: Dict[str, Any] = {"temperature": 0.25}
-            if "gemini" in model_name:
-                config_kwargs["response_mime_type"] = "application/json"
+        config_kwargs: Dict[str, Any] = {"temperature": 0.25}
+        if "gemini" in model_name:
+            config_kwargs["response_mime_type"] = "application/json"
+        config = types.GenerateContentConfig(**config_kwargs)
 
-            config = types.GenerateContentConfig(**config_kwargs)
-            response = client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config=config,
-            )
-
-            raw_text = extract_text_without_thoughts(response)
-            parsed = parse_clean_research_json(raw_text)
-            if parsed:
-                return parsed
-        except Exception as e:
-            print(f"[Researcher] {model_name} error for {firm_name}: {e}")
-            continue
+        for attempt in range(max_attempts):
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=config,
+                )
+                raw_text = extract_text_without_thoughts(response)
+                parsed = parse_clean_research_json(raw_text)
+                if parsed:
+                    return parsed
+                break
+            except Exception as e:
+                print(f"[Researcher] {model_name} attempt {attempt + 1}/{max_attempts} error for {firm_name}: {e}")
+                if attempt + 1 < max_attempts:
+                    sleep_fn(base_delay * (2 ** attempt))
 
     return {}
 
