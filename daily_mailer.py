@@ -275,6 +275,7 @@ def main() -> None:
     if not allowed:
         print(f"[Acquisition Halted] {status_reason}")
         export_csv_views(crm)
+        crm.export_dashboard()
         return
 
     # 3. Process due follow-ups for already-contacted prospects
@@ -285,12 +286,14 @@ def main() -> None:
     if not os.path.exists(LEADS_FILE):
         print(f"{LEADS_FILE} not found.")
         export_csv_views(crm)
+        crm.export_dashboard()
         return
 
     leads_df = pd.read_csv(LEADS_FILE)
     if leads_df.empty:
         print(f"{LEADS_FILE} is empty.")
         export_csv_views(crm)
+        crm.export_dashboard()
         return
 
     rows = leads_df.head(8).to_dict(orient="records")
@@ -411,6 +414,7 @@ def main() -> None:
                 print(f"[{engaged_today}/{effective_daily_limit}] Queued {channel} outreach for {comp['firm_name']}")
 
     export_csv_views(crm)
+    crm.export_dashboard()
     print(f"[Run Complete] Unique companies engaged this run: {engaged_today}")
 
 

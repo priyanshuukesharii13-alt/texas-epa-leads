@@ -38,10 +38,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.confirm_domain:
         ok, msg, _ = crm.confirm_paying_client(args.confirm_domain, args.confirm_name, args.confirm_ref)
         print(msg)
+        if ok:
+            crm.export_dashboard()
         return 0 if ok else 1
 
     if args.opt_out:
         crm.record_opt_out(args.opt_out, reason="Manual CLI opt-out")
+        crm.export_dashboard()
         print(f"Opt-out recorded for: {args.opt_out}")
         return 0
 
@@ -52,6 +55,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     token = args.token if args.token is not None else os.environ.get("COMMAND_AUTH_TOKEN", "")
     ok, message = crm.execute_command(args.command, token, explicit_authorization=args.authorize)
     print(message)
+    if ok:
+        crm.export_dashboard()
     return 0 if ok else 1
 
 

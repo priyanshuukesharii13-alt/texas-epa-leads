@@ -309,6 +309,12 @@ class TestAcquisitionSystem(unittest.TestCase):
             # Authenticated STATUS & PAUSE commands
             rc_status = control.main(["STATUS", "--token", "test-secret-token-2026"])
             self.assertEqual(rc_status, 0)
+            dash_path = os.path.join(self.tmp_dir.name, "DASHBOARD.md")
+            self.assertTrue(os.path.exists(dash_path))
+            with open(dash_path, "r", encoding="utf-8") as df:
+                dash_text = df.read()
+            self.assertIn("Campaign State:", dash_text)
+            self.assertIn("Confirmed Paying Clients:", dash_text)
 
             rc_bad_tok = control.main(["PAUSE ACQUISITION", "--token", "wrong-token"])
             self.assertEqual(rc_bad_tok, 1)

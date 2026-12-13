@@ -42,6 +42,7 @@ class CRMEngine:
         self.hunted_csv_path = (
             hunted_csv_path if hunted_csv_path is not None else os.path.join(base_dir, "hunted_clients.csv")
         )
+        self.dashboard_path = os.path.join(base_dir, "DASHBOARD.md")
         self._init_db()
         self._restore_if_empty()
         self.migrate_legacy_csvs()
@@ -1104,6 +1105,31 @@ class CRMEngine:
             raise
         finally:
             conn.close()
+
+    def export_dashboard(self, dashboard_path: Optional[str] = None) -> str:
+        """Writes a live Markdown status dashboard (DASHBOARD.md) from SQLite state."""
+        target_path = dashboard_path or self.dashboard_path
+        st = self.get_state()
+        now = self._now_utc()
+        content = (
+            "# Texas EPA Leads — Acquisition & Control Dashboard\n\n"
+            f"- **Last Updated (UTC):** `{now}`\n"
+            f"- **Campaign State:** `{st['campaign_state']}`\n"
+            f"- **Confirmed Paying Clients:** `{st['confirmed_clients_count']} / {st['hard_target']}` "
+            f"(Auto-pause at `{st['pause_threshold']}`)\n"
+            f"- **Daily Unique-Company Limit:** `{st['daily_limit']} / {HARD_MAX_DAILY_LIMIT}`\n"
+            f"- **Tracked Companies:** `{st['total_companies_tracked']}`\n"
+            f"- **Pending Prospects:** `{st['pending_prospects']}`\n"
+            f"- **Contacted Prospects:** `{st['contacted_prospects']}`\n"
+            f"- **Pending Follow-ups:** `{st['pending_followups']}`\n"
+            f"- **Opt-Outs Recorded:** `{st['opt_out_count']}`\n"
+            f"- **Last Reason:** {st.get('last_reason', '')}\n"
+        )
+        tmp_file = f"{target_path}.tmp"
+        with open(tmp_file, "w", encoding="utf-8") as f:
+            f.write(content)
+        os.replace(tmp_file, target_path)
+        return target_path
 
     def _log_command(self, cmd: str, authorized: bool, result: str, timestamp: str) -> None:
         conn = self._connect()

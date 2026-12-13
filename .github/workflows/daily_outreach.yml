@@ -1,33 +1,110 @@
-name: Legacy Local Outreach (Delegated to govcon-radar Hub)
+name: Low-Volume Multi-Channel Acquisition & Stop System
 
 on:
-  # 2-hourly cron disabled (saved ~660 Actions min/month): outreach & 10/15 daily cap run centrally in govcon-radar.
+  schedule:
+    # Covers Gulf (Sun-Thu) and Western (Mon-Fri) workweeks while staying under 600 min/month
+    - cron: '15 */3 * * 0-5'
   workflow_dispatch:
     inputs:
       command:
-        description: 'Optional local command (STATUS)'
+        description: 'Optional manual command (e.g., STATUS, PAUSE ACQUISITION, RESUME ACQUISITION, SET DAILY LIMIT 10)'
         required: false
-        default: 'STATUS'
+        default: ''
+      auth_token:
+        description: 'COMMAND_AUTH_TOKEN (required for mutating commands)'
+        required: false
+        default: ''
+      authorize:
+        description: 'Explicit authorization to resume after 40/50 client stop (true/false)'
+        required: false
+        default: 'false'
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
-  group: acquisition-engine-${{ github.ref }}
+  group: texas-epa-leads-crm-lock
   cancel-in-progress: false
 
 jobs:
-  local-status:
+  acquisition-engine:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: 'pip'
 
-      - name: Print Local Status
-        run: python control.py "${{ github.event.inputs.command }}"
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+
+      - name: Run Automated Test Gate
+        run: |
+          python -m unittest discover -v -p "test_*.py"
+
+      - name: Execute Manual Command (If Provided)
+        if: github.event.inputs.command != ''
+        env:
+          COMMAND_AUTH_TOKEN: ${{ secrets.COMMAND_AUTH_TOKEN }}
+        run: |
+          AUTH_FLAG=""
+          if [ "${{ github.event.inputs.authorize }}" = "true" ]; then
+            AUTH_FLAG="--authorize"
+          fi
+          TOKEN="${{ github.event.inputs.auth_token }}"
+          if [ -z "$TOKEN" ] && [ "${{ github.event.inputs.command }}" = "STATUS" ]; then
+            TOKEN="${COMMAND_AUTH_TOKEN:-}"
+          fi
+          python control.py "${{ github.event.inputs.command }}" --token "$TOKEN" $AUTH_FLAG
+
+      - name: Run Multi-Channel Acquisition & Reply Monitor
+        if: github.event.inputs.command == ''
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          IMAP_APP_PASSWORD: ${{ secrets.IMAP_APP_PASSWORD }}
+          COMMAND_AUTH_TOKEN: ${{ secrets.COMMAND_AUTH_TOKEN }}
+        run: |
+          python daily_mailer.py
+
+      - name: Persist CRM State & Reports
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          for f in crm_state.db crm_state_backup.json DASHBOARD.md hunted_clients.csv sent_clients.csv multichannel_action_queue.csv; do
+            [ -f "$f" ] && git add "$f"
+          done
+          if git diff --cached --quiet; then
+            echo "No CRM state changes to commit."
+            exit 0
+          fi
+          git commit -m "Persist CRM state and acquisition logs"
+          git pull --rebase origin main || (git rebase --abort || true; git pull --no-rebase -X ours --no-edit origin main || true)
+          git push origin main
+
+      - name: Notify Owner on Workflow Failure
+        if: failure()
+        env:
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          OWNER_NOTIFY_EMAIL: ${{ secrets.OWNER_NOTIFY_EMAIL }}
+        run: |
+          python - <<'PY'
+          import os
+          from daily_mailer import notify_owner
+          run_id = os.environ.get("GITHUB_RUN_ID", "unknown")
+          ref_name = os.environ.get("GITHUB_REF_NAME", "main")
+          notify_owner(
+              "WORKFLOW FAILURE: texas-epa-leads",
+              f"GitHub Actions workflow failed on run {run_id} (ref: {ref_name}). Check Actions logs immediately.",
+          )
+          PY
