@@ -1,6 +1,6 @@
 # Texas EPA Leads — Acquisition, Funnel & Revenue Dashboard
 
-_Last Updated (UTC): `2026-12-13T16:17:41Z`_
+_Last Updated (UTC): `2026-12-13T19:23:35Z`_
 
 ## Executive KPIs
 
@@ -23,7 +23,7 @@ _Last Updated (UTC): `2026-12-13T16:17:41Z`_
 | Field | Value |
 | --- | --- |
 | Status | `COMPLETED` |
-| Target Markets | `KW, OM, US` |
+| Target Markets | `KW, OM` |
 | New Prospects Added | `0` |
 | Engaged This Run | `0` |
 | Follow-ups Sent | `0` |
