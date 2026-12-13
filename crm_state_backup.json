@@ -1,5 +1,5 @@
 {
-  "exported_at_utc": "2026-12-13T16:17:41Z",
+  "exported_at_utc": "2026-12-13T17:59:57Z",
   "system_state": {
     "id": 1,
     "campaign_state": "ACTIVE",
@@ -9,7 +9,16 @@
     "last_reason": "Initialized",
     "updated_at": "2026-12-11T13:49:48Z"
   },
-  "confirmed_clients": [],
+  "confirmed_clients": [
+    {
+      "company_uid": "client-domain.com.kw",
+      "firm_name": "Client Firm Name",
+      "domain": "client-domain.com.kw",
+      "agreement_reference": "INV-001",
+      "confirmed_at_utc": "2026-12-13T17:59:57Z",
+      "monthly_revenue": 0.0
+    }
+  ],
   "opt_outs": [],
   "companies": [
     {
