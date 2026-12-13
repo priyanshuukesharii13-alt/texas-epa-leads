@@ -32,6 +32,7 @@ class TestAcquisitionSystem(unittest.TestCase):
         self.tmp_dir.cleanup()
 
     def test_daily_limit_and_hard_cap(self):
+        self.assertEqual(self.crm.get_state()["daily_limit"], 10)
         ok, _ = self.crm.execute_command("SET DAILY LIMIT 10", "test-secret-token-2026")
         self.assertTrue(ok)
         ok_max, _ = self.crm.execute_command("SET DAILY LIMIT 15", "test-secret-token-2026")
@@ -125,13 +126,19 @@ class TestAcquisitionSystem(unittest.TestCase):
         self.assertTrue(self.crm.is_confirmed_client("client1.com"))
 
     def test_persistent_state_across_restart(self):
-        self.crm.confirm_paying_client("persistco.com", "Persist Co", "CONTRACT-99")
+        self.crm.confirm_paying_client("persistco.com", "Persist Co", "CONTRACT-99", monthly_revenue=500.0)
+        self.crm.record_api_usage("gemini_research", calls=4, errors=0, usage_date="2026-12-13")
         self.crm.execute_command("PAUSE ACQUISITION", "test-secret-token-2026")
         # Delete SQLite DB to simulate fresh container restart; must restore from backup JSON
         os.remove(self.db_path)
         restarted_crm = CRMEngine(db_path=self.db_path, backup_path=self.backup_path)
-        self.assertEqual(restarted_crm.get_confirmed_count(), 1)
-        self.assertEqual(restarted_crm.get_state()["campaign_state"], "PAUSED_MANUAL")
+        st = restarted_crm.get_state()
+        self.assertEqual(st["confirmed_clients_count"], 1)
+        self.assertEqual(st["mrr_total"], 500.0)
+        self.assertEqual(st["campaign_state"], "PAUSED_MANUAL")
+        api_rows = restarted_crm.get_api_usage_summary()
+        self.assertEqual(len(api_rows), 1)
+        self.assertEqual(api_rows[0]["calls_count"], 4)
 
     def test_json_and_thinking_leak_firewall(self):
         # 1. Strip thought parts even when candidates exist
@@ -349,6 +356,12 @@ class TestAcquisitionSystem(unittest.TestCase):
             rc_bad_tok = control.main(["PAUSE ACQUISITION", "--token", "wrong-token"])
             self.assertEqual(rc_bad_tok, 1)
 
+            # Confirm --authorize flag works end-to-end via control.py CLI
+            self.crm.execute_command("PAUSE ACQUISITION", "test-secret-token-2026")
+            rc_resume = control.main(["RESUME ACQUISITION", "--token", "test-secret-token-2026", "--authorize"])
+            self.assertEqual(rc_resume, 0)
+            self.assertEqual(self.crm.get_state()["campaign_state"], "ACTIVE")
+
             rc_missing = control.main([])
             self.assertEqual(rc_missing, 2)
 
@@ -498,6 +511,16 @@ class TestAcquisitionSystem(unittest.TestCase):
         res_om_sun = evaluate_outreach_window("OM", "Asia/Muscat", now_utc=sun_utc)
         self.assertTrue(res_kw_sun["eligible_now"])
         self.assertTrue(res_om_sun["eligible_now"])
+
+        # 3b. Kuwait Liberation Day (2026-02-26) & Oman National Day (2026-11-25) -> Public holiday closed
+        kw_hol_utc = datetime(2026, 2, 26, 8, 0, tzinfo=timezone.utc)
+        om_hol_utc = datetime(2026, 11, 25, 7, 0, tzinfo=timezone.utc)
+        res_kw_hol = evaluate_outreach_window("KW", "Asia/Kuwait", now_utc=kw_hol_utc)
+        res_om_hol = evaluate_outreach_window("OM", "Asia/Muscat", now_utc=om_hol_utc)
+        self.assertFalse(res_kw_hol["eligible_now"])
+        self.assertIn("Public holiday", res_kw_hol["reason"])
+        self.assertFalse(res_om_hol["eligible_now"])
+        self.assertIn("Public holiday", res_om_hol["reason"])
 
         # 4. TARGET_MARKETS parsing
         with patch.dict(os.environ, {"TARGET_MARKETS": "KW, OM, US, INVALID"}):
