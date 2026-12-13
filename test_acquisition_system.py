@@ -342,8 +342,9 @@ class TestAcquisitionSystem(unittest.TestCase):
             self.assertTrue(os.path.exists(dash_path))
             with open(dash_path, "r", encoding="utf-8") as df:
                 dash_text = df.read()
-            self.assertIn("Campaign State:", dash_text)
-            self.assertIn("Confirmed Paying Clients:", dash_text)
+            self.assertIn("Campaign State", dash_text)
+            self.assertIn("Confirmed Paying Clients", dash_text)
+            self.assertIn("Monthly Recurring Revenue (MRR)", dash_text)
 
             rc_bad_tok = control.main(["PAUSE ACQUISITION", "--token", "wrong-token"])
             self.assertEqual(rc_bad_tok, 1)
@@ -533,6 +534,86 @@ class TestAcquisitionSystem(unittest.TestCase):
         with patch("channel_researcher.requests.get", return_value=robots_resp):
             self.assertTrue(channel_researcher.is_url_allowed_by_robots("https://newtech.com.kw/contact"))
             self.assertFalse(channel_researcher.is_url_allowed_by_robots("https://newtech.com.kw/private/admin"))
+
+    def test_schema_alter_migration_dashboard_mrr_and_telegram(self):
+        # 1. Verify idempotent ALTER TABLE migrations on a legacy schema without funnel/MRR columns
+        import sqlite3
+        mig_dir = tempfile.TemporaryDirectory()
+        orig_cwd = os.getcwd()
+        try:
+            legacy_db = os.path.join(mig_dir.name, "crm_state.db")
+            legacy_bak = os.path.join(mig_dir.name, "crm_state_backup.json")
+            conn = sqlite3.connect(legacy_db)
+            conn.executescript(
+                """
+                CREATE TABLE system_state (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    campaign_state TEXT NOT NULL DEFAULT 'ACTIVE',
+                    daily_limit INTEGER NOT NULL DEFAULT 10,
+                    pause_threshold INTEGER NOT NULL DEFAULT 40,
+                    hard_target INTEGER NOT NULL DEFAULT 50,
+                    last_reason TEXT DEFAULT '',
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE companies (
+                    company_uid TEXT PRIMARY KEY,
+                    firm_name TEXT NOT NULL,
+                    domain TEXT NOT NULL UNIQUE,
+                    status TEXT NOT NULL DEFAULT 'QUALIFIED',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                """
+            )
+            conn.commit()
+            conn.close()
+
+            migrated_crm = CRMEngine(db_path=legacy_db, backup_path=legacy_bak)
+            c2 = migrated_crm._connect()
+            try:
+                cols = {r["name"] for r in c2.execute("PRAGMA table_info(companies);").fetchall()}
+                tables = {r["name"] for r in c2.execute("SELECT name FROM sqlite_master WHERE type='table';").fetchall()}
+            finally:
+                c2.close()
+
+            for expected_col in ("industry", "contact_source", "last_contact_date", "reply_status", "sales_status", "revenue_generated"):
+                self.assertIn(expected_col, cols)
+            self.assertIn("daily_api_usage", tables)
+
+            # 2. Confirm client with MRR & record API usage
+            ok, _, _ = migrated_crm.confirm_paying_client(
+                "mrrclient.com", "MRR Client LLC", "INV-MRR-001", monthly_revenue=750.0
+            )
+            self.assertTrue(ok)
+            migrated_crm.record_api_usage("gemini_research", calls=3, errors=1, usage_date="2026-12-13")
+
+            # 3. Run daily_mailer.main() in temp directory and verify DASHBOARD.md
+            os.chdir(mig_dir.name)
+            with patch.dict(os.environ, {"CRM_DB_FILE": legacy_db, "CRM_BACKUP_FILE": legacy_bak, "TARGET_MARKETS": "KW"}):
+                with patch("daily_mailer.monitor_inbox", return_value={"checked": 0, "opt_outs": 0, "prospect_replies": 0, "existing_client_support": 0}):
+                    with patch("daily_mailer.discover_qualified_prospects", return_value=[]):
+                        daily_mailer.main()
+
+            dash_file = os.path.join(mig_dir.name, "DASHBOARD.md")
+            self.assertTrue(os.path.exists(dash_file))
+            with open(dash_file, "r", encoding="utf-8") as df:
+                dash_content = df.read()
+            self.assertIn("Confirmed Paying Clients", dash_content)
+            self.assertIn("Monthly Recurring Revenue (MRR)", dash_content)
+            self.assertIn("$750.00", dash_content)
+            self.assertIn("gemini_research", dash_content)
+
+            # 4. Telegram alert formatting & secret handling
+            self.assertFalse(daily_mailer.send_telegram_alert("No creds"))
+            tg_resp = MagicMock()
+            with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "123:abc-secret", "TELEGRAM_CHAT_ID": "99999"}):
+                with patch("daily_mailer.requests.post", return_value=tg_resp) as mock_post:
+                    self.assertTrue(daily_mailer.send_telegram_alert("Test Alert"))
+                    mock_post.assert_called_once()
+                    self.assertEqual(mock_post.call_args.kwargs["json"]["chat_id"], "99999")
+        finally:
+            os.chdir(orig_cwd)
+            mig_dir.cleanup()
 
 
 if __name__ == "__main__":

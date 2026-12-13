@@ -28,14 +28,16 @@ VALID_STATES = {
 class CRMEngine:
     def __init__(
         self,
-        db_path: str = DB_FILE,
-        backup_path: str = BACKUP_FILE,
+        db_path: Optional[str] = None,
+        backup_path: Optional[str] = None,
         sent_csv_path: Optional[str] = None,
         hunted_csv_path: Optional[str] = None,
     ):
-        self.db_path = db_path
-        self.backup_path = backup_path
-        base_dir = os.path.dirname(os.path.abspath(db_path))
+        self.db_path = db_path if db_path is not None else (os.environ.get("CRM_DB_FILE", "").strip() or DB_FILE)
+        self.backup_path = (
+            backup_path if backup_path is not None else (os.environ.get("CRM_BACKUP_FILE", "").strip() or BACKUP_FILE)
+        )
+        base_dir = os.path.dirname(os.path.abspath(self.db_path))
         self.sent_csv_path = (
             sent_csv_path if sent_csv_path is not None else os.path.join(base_dir, "sent_clients.csv")
         )
@@ -159,7 +161,17 @@ class CRMEngine:
                     firm_name TEXT NOT NULL,
                     domain TEXT NOT NULL UNIQUE,
                     agreement_reference TEXT NOT NULL,
+                    monthly_revenue REAL NOT NULL DEFAULT 0.0,
                     confirmed_at_utc TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS daily_api_usage (
+                    usage_date TEXT NOT NULL,
+                    provider TEXT NOT NULL,
+                    calls_count INTEGER NOT NULL DEFAULT 0,
+                    errors_count INTEGER NOT NULL DEFAULT 0,
+                    updated_at_utc TEXT NOT NULL,
+                    PRIMARY KEY (usage_date, provider)
                 );
 
                 CREATE TABLE IF NOT EXISTS command_audit_log (
@@ -176,6 +188,38 @@ class CRMEngine:
                 );
                 """
             )
+            # Idempotent ALTER TABLE migrations for existing SQLite databases
+            existing_company_cols = {
+                r["name"] for r in conn.execute("PRAGMA table_info(companies);").fetchall()
+            }
+            company_migrations = [
+                ("country_code", "TEXT DEFAULT 'US'"),
+                ("timezone", "TEXT DEFAULT 'America/Chicago'"),
+                ("business_hours", "TEXT DEFAULT '08:30-16:30'"),
+                ("quality_score", "INTEGER DEFAULT 50"),
+                ("primary_channel", "TEXT DEFAULT 'email'"),
+                ("channel_value", "TEXT DEFAULT ''"),
+                ("personalized_subject", "TEXT DEFAULT ''"),
+                ("personalized_message", "TEXT DEFAULT ''"),
+                ("followup_message", "TEXT DEFAULT ''"),
+                ("alt_channel_script", "TEXT DEFAULT ''"),
+                ("industry", "TEXT DEFAULT ''"),
+                ("contact_source", "TEXT DEFAULT ''"),
+                ("last_contact_date", "TEXT DEFAULT ''"),
+                ("reply_status", "TEXT DEFAULT 'NONE'"),
+                ("sales_status", "TEXT DEFAULT 'PROSPECT'"),
+                ("revenue_generated", "REAL NOT NULL DEFAULT 0.0"),
+            ]
+            for col_name, col_def in company_migrations:
+                if col_name not in existing_company_cols:
+                    conn.execute(f"ALTER TABLE companies ADD COLUMN {col_name} {col_def};")
+
+            existing_confirmed_cols = {
+                r["name"] for r in conn.execute("PRAGMA table_info(confirmed_clients);").fetchall()
+            }
+            if "monthly_revenue" not in existing_confirmed_cols:
+                conn.execute("ALTER TABLE confirmed_clients ADD COLUMN monthly_revenue REAL NOT NULL DEFAULT 0.0;")
+
             now = self._now_utc()
             conn.execute("BEGIN IMMEDIATE;")
             conn.execute(
@@ -218,6 +262,7 @@ class CRMEngine:
             outreach = [dict(r) for r in conn.execute("SELECT * FROM outreach_history").fetchall()]
             followups = [dict(r) for r in conn.execute("SELECT * FROM followup_schedule").fetchall()]
             replies = [dict(r) for r in conn.execute("SELECT * FROM replies").fetchall()]
+            api_usage = [dict(r) for r in conn.execute("SELECT * FROM daily_api_usage").fetchall()]
             migrations = [dict(r) for r in conn.execute("SELECT * FROM schema_migrations").fetchall()]
 
             payload = {
@@ -230,6 +275,7 @@ class CRMEngine:
                 "outreach_history": outreach,
                 "followup_schedule": followups,
                 "replies": replies,
+                "daily_api_usage": api_usage,
                 "schema_migrations": migrations,
             }
             tmp_file = f"{self.backup_path}.tmp"
@@ -276,10 +322,17 @@ class CRMEngine:
                 conn.execute(
                     """
                     INSERT OR IGNORE INTO confirmed_clients
-                    (company_uid, firm_name, domain, agreement_reference, confirmed_at_utc)
-                    VALUES (?, ?, ?, ?, ?);
+                    (company_uid, firm_name, domain, agreement_reference, monthly_revenue, confirmed_at_utc)
+                    VALUES (?, ?, ?, ?, ?, ?);
                     """,
-                    (c["company_uid"], c["firm_name"], c["domain"], c["agreement_reference"], c["confirmed_at_utc"]),
+                    (
+                        c["company_uid"],
+                        c["firm_name"],
+                        c["domain"],
+                        c["agreement_reference"],
+                        float(c.get("monthly_revenue", 0.0)),
+                        c["confirmed_at_utc"],
+                    ),
                 )
             for o in data.get("opt_outs", []):
                 conn.execute(
@@ -362,6 +415,21 @@ class CRMEngine:
                 conn.execute(
                     "INSERT OR IGNORE INTO schema_migrations (migration_name, applied_at_utc) VALUES (?, ?);",
                     (mig["migration_name"], mig["applied_at_utc"]),
+                )
+            for api_row in data.get("daily_api_usage", []):
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO daily_api_usage
+                    (usage_date, provider, calls_count, errors_count, updated_at_utc)
+                    VALUES (?, ?, ?, ?, ?);
+                    """,
+                    (
+                        api_row["usage_date"],
+                        api_row["provider"],
+                        int(api_row.get("calls_count", 0)),
+                        int(api_row.get("errors_count", 0)),
+                        api_row["updated_at_utc"],
+                    ),
                 )
             if conn.in_transaction:
                 conn.execute("COMMIT;")
@@ -595,6 +663,16 @@ class CRMEngine:
                 "SELECT COUNT(*) FROM followup_schedule WHERE status = 'PENDING'"
             ).fetchone()[0]
             st["opt_out_count"] = conn.execute("SELECT COUNT(*) FROM opt_outs").fetchone()[0]
+            st["replied_prospects"] = conn.execute(
+                "SELECT COUNT(*) FROM companies WHERE status = 'REPLIED' OR reply_status = 'REPLIED'"
+            ).fetchone()[0]
+            cc_mrr = float(
+                conn.execute("SELECT COALESCE(SUM(monthly_revenue), 0.0) FROM confirmed_clients").fetchone()[0]
+            )
+            comp_mrr = float(
+                conn.execute("SELECT COALESCE(SUM(revenue_generated), 0.0) FROM companies WHERE status = 'CONFIRMED_CLIENT'").fetchone()[0]
+            )
+            st["mrr_total"] = max(cc_mrr, comp_mrr)
             return st
         finally:
             conn.close()
@@ -643,7 +721,11 @@ class CRMEngine:
                 (clean_id, uid, reason, now),
             )
             conn.execute(
-                "UPDATE companies SET status = 'OPTED_OUT', updated_at = ? WHERE company_uid = ?;",
+                """
+                UPDATE companies
+                SET status = 'OPTED_OUT', reply_status = 'OPT_OUT', sales_status = 'OPTED_OUT', updated_at = ?
+                WHERE company_uid = ?;
+                """,
                 (now, uid),
             )
             conn.execute(
@@ -756,7 +838,11 @@ class CRMEngine:
         return triggered_event
 
     def confirm_paying_client(
-        self, domain_or_url: str, firm_name: str, agreement_reference: str
+        self,
+        domain_or_url: str,
+        firm_name: str,
+        agreement_reference: str,
+        monthly_revenue: float = 0.0,
     ) -> Tuple[bool, str, Optional[str]]:
         """
         Counts a company ONLY when an explicit purchase/paying-client agreement is verified.
@@ -767,6 +853,7 @@ class CRMEngine:
 
         uid = self.canonical_uid(domain_or_url)
         now = self._now_utc()
+        mrr_val = max(0.0, float(monthly_revenue or 0.0))
         conn = self._connect()
         try:
             conn.execute("BEGIN IMMEDIATE;")
@@ -781,14 +868,19 @@ class CRMEngine:
             conn.execute(
                 """
                 INSERT INTO confirmed_clients
-                (company_uid, firm_name, domain, agreement_reference, confirmed_at_utc)
-                VALUES (?, ?, ?, ?, ?);
+                (company_uid, firm_name, domain, agreement_reference, monthly_revenue, confirmed_at_utc)
+                VALUES (?, ?, ?, ?, ?, ?);
                 """,
-                (uid, firm_name.strip() or uid, uid, agreement_reference.strip(), now),
+                (uid, firm_name.strip() or uid, uid, agreement_reference.strip(), mrr_val, now),
             )
             conn.execute(
-                "UPDATE companies SET status = 'CONFIRMED_CLIENT', updated_at = ? WHERE company_uid = ?;",
-                (now, uid),
+                """
+                UPDATE companies
+                SET status = 'CONFIRMED_CLIENT', sales_status = 'PAYING_CLIENT',
+                    revenue_generated = ?, updated_at = ?
+                WHERE company_uid = ?;
+                """,
+                (mrr_val, now, uid),
             )
             conn.execute(
                 "UPDATE followup_schedule SET status = 'COMPLETED_CONVERTED' WHERE company_uid = ? AND status = 'PENDING';",
@@ -836,8 +928,9 @@ class CRMEngine:
                     service_match, contact_person, contact_role, primary_channel, channel_value,
                     available_channels_json, outreach_strategy_json, personalized_subject,
                     personalized_message, followup_message, alt_channel_script,
-                    status, next_eligible_utc, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                    industry, contact_source, last_contact_date, reply_status, sales_status,
+                    revenue_generated, status, next_eligible_utc, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
                 """,
                 (
                     uid,
@@ -861,6 +954,12 @@ class CRMEngine:
                     record.get("personalized_message", ""),
                     record.get("followup_message", ""),
                     record.get("alt_channel_script", ""),
+                    record.get("industry", "Environmental / EHS"),
+                    record.get("contact_source", record.get("primary_channel", "web_discovery")),
+                    record.get("last_contact_date", ""),
+                    record.get("reply_status", "NONE"),
+                    record.get("sales_status", "PROSPECT"),
+                    float(record.get("revenue_generated", 0.0)),
                     record.get("status", "QUALIFIED"),
                     record.get("next_eligible_utc", now),
                     now,
@@ -940,8 +1039,15 @@ class CRMEngine:
                 (uid, channel, f"STEP_{step_number}", delivery_status, now),
             )
             conn.execute(
-                "UPDATE companies SET status = 'CONTACTED', updated_at = ? WHERE company_uid = ?;",
-                (now, uid),
+                """
+                UPDATE companies
+                SET status = 'CONTACTED',
+                    last_contact_date = ?,
+                    sales_status = CASE WHEN sales_status = 'PROSPECT' THEN 'CONTACTED' ELSE sales_status END,
+                    updated_at = ?
+                WHERE company_uid = ?;
+                """,
+                (local_date, now, uid),
             )
 
             if followup_schedules:
@@ -1146,28 +1252,159 @@ class CRMEngine:
         finally:
             conn.close()
 
-    def export_dashboard(self, dashboard_path: Optional[str] = None) -> str:
+    def record_api_usage(
+        self,
+        provider: str,
+        calls: int = 1,
+        errors: int = 0,
+        usage_date: Optional[str] = None,
+    ) -> None:
+        dt = usage_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        now = self._now_utc()
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            conn.execute(
+                """
+                INSERT INTO daily_api_usage (usage_date, provider, calls_count, errors_count, updated_at_utc)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(usage_date, provider) DO UPDATE SET
+                    calls_count = calls_count + excluded.calls_count,
+                    errors_count = errors_count + excluded.errors_count,
+                    updated_at_utc = excluded.updated_at_utc;
+                """,
+                (dt, provider.strip(), int(calls), int(errors), now),
+            )
+            if conn.in_transaction:
+                conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
+            raise
+        finally:
+            conn.close()
+
+    def get_api_usage_summary(self, limit: int = 10) -> List[Dict[str, Any]]:
+        conn = self._connect()
+        try:
+            return [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT usage_date, provider, calls_count, errors_count, updated_at_utc
+                    FROM daily_api_usage
+                    ORDER BY usage_date DESC, provider ASC
+                    LIMIT ?;
+                    """,
+                    (limit,),
+                ).fetchall()
+            ]
+        finally:
+            conn.close()
+
+    def get_recent_prospects(self, limit: int = 15) -> List[Dict[str, Any]]:
+        conn = self._connect()
+        try:
+            return [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT firm_name, domain, country_code, industry, primary_channel,
+                           status, reply_status, sales_status, last_contact_date, revenue_generated
+                    FROM companies
+                    ORDER BY updated_at DESC, quality_score DESC
+                    LIMIT ?;
+                    """,
+                    (limit,),
+                ).fetchall()
+            ]
+        finally:
+            conn.close()
+
+    def export_dashboard(
+        self,
+        dashboard_path: Optional[str] = None,
+        run_summary: Optional[Dict[str, Any]] = None,
+    ) -> str:
         """Writes a live Markdown status dashboard (DASHBOARD.md) from SQLite state."""
         target_path = dashboard_path or self.dashboard_path
         st = self.get_state()
+        api_rows = self.get_api_usage_summary(limit=10)
+        recent_rows = self.get_recent_prospects(limit=15)
         now = self._now_utc()
-        content = (
-            "# Texas EPA Leads — Acquisition & Control Dashboard\n\n"
-            f"- **Last Updated (UTC):** `{now}`\n"
-            f"- **Campaign State:** `{st['campaign_state']}`\n"
-            f"- **Confirmed Paying Clients:** `{st['confirmed_clients_count']} / {st['hard_target']}` "
-            f"(Auto-pause at `{st['pause_threshold']}`)\n"
-            f"- **Daily Unique-Company Limit:** `{st['daily_limit']} / {HARD_MAX_DAILY_LIMIT}`\n"
-            f"- **Tracked Companies:** `{st['total_companies_tracked']}`\n"
-            f"- **Pending Prospects:** `{st['pending_prospects']}`\n"
-            f"- **Contacted Prospects:** `{st['contacted_prospects']}`\n"
-            f"- **Pending Follow-ups:** `{st['pending_followups']}`\n"
-            f"- **Opt-Outs Recorded:** `{st['opt_out_count']}`\n"
-            f"- **Last Reason:** {st.get('last_reason', '')}\n"
-        )
+
+        lines = [
+            "# Texas EPA Leads — Acquisition, Funnel & Revenue Dashboard",
+            "",
+            f"_Last Updated (UTC): `{now}`_",
+            "",
+            "## Executive KPIs",
+            "",
+            "| Metric | Value |",
+            "| --- | --- |",
+            f"| Campaign State | `{st['campaign_state']}` |",
+            f"| Confirmed Paying Clients | `{st['confirmed_clients_count']} / {st['hard_target']}` (Auto-pause at `{st['pause_threshold']}`) |",
+            f"| Monthly Recurring Revenue (MRR) | `${st['mrr_total']:,.2f}` |",
+            f"| Daily Unique-Company Limit | `{st['daily_limit']} / {HARD_MAX_DAILY_LIMIT}` |",
+            f"| Tracked Companies | `{st['total_companies_tracked']}` |",
+            f"| Pending Prospects | `{st['pending_prospects']}` |",
+            f"| Contacted Prospects | `{st['contacted_prospects']}` |",
+            f"| Replied Prospects | `{st['replied_prospects']}` |",
+            f"| Pending Follow-ups | `{st['pending_followups']}` |",
+            f"| Opt-Outs Recorded | `{st['opt_out_count']}` |",
+            f"| Last Reason | {st.get('last_reason', '')} |",
+        ]
+
+        if run_summary:
+            lines.extend([
+                "",
+                "## Latest Run Summary",
+                "",
+                "| Field | Value |",
+                "| --- | --- |",
+            ])
+            for k, v in run_summary.items():
+                lines.append(f"| {k} | `{v}` |")
+
+        lines.extend([
+            "",
+            "## Daily API Usage",
+            "",
+            "| Date | Provider | Calls | Errors | Updated (UTC) |",
+            "| --- | --- | ---: | ---: | --- |",
+        ])
+        if api_rows:
+            for r in api_rows:
+                lines.append(
+                    f"| {r['usage_date']} | {r['provider']} | {r['calls_count']} | {r['errors_count']} | `{r['updated_at_utc']}` |"
+                )
+        else:
+            lines.append("| — | None recorded | 0 | 0 | — |")
+
+        lines.extend([
+            "",
+            "## Recent 15 Prospects",
+            "",
+            "| Firm | Domain | Country | Industry | Channel | Status | Reply | Sales Stage | Last Contact | Revenue |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: |",
+        ])
+        if recent_rows:
+            for p in recent_rows:
+                firm = str(p.get("firm_name") or "").replace("|", "/")[:40]
+                ind = str(p.get("industry") or "").replace("|", "/")[:25]
+                lines.append(
+                    f"| {firm} | {p.get('domain', '')} | {p.get('country_code', '')} | {ind} | "
+                    f"{p.get('primary_channel', '')} | {p.get('status', '')} | {p.get('reply_status', 'NONE')} | "
+                    f"{p.get('sales_status', 'PROSPECT')} | {p.get('last_contact_date') or '—'} | "
+                    f"${float(p.get('revenue_generated') or 0.0):,.2f} |"
+                )
+        else:
+            lines.append("| — | No prospects tracked yet | — | — | — | — | — | — | — | $0.00 |")
+
+        lines.append("")
         tmp_file = f"{target_path}.tmp"
         with open(tmp_file, "w", encoding="utf-8") as f:
-            f.write(content)
+            f.write("\n".join(lines))
         os.replace(tmp_file, target_path)
         return target_path
 

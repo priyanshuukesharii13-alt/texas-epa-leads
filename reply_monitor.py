@@ -141,7 +141,14 @@ def process_inbox_message(
         )
         if classification == "PROSPECT_REPLY":
             db.execute(
-                "UPDATE companies SET status = 'REPLIED', updated_at = ? WHERE company_uid = ?;",
+                """
+                UPDATE companies
+                SET status = 'REPLIED',
+                    reply_status = 'REPLIED',
+                    sales_status = CASE WHEN sales_status IN ('PROSPECT', 'CONTACTED') THEN 'ENGAGED' ELSE sales_status END,
+                    updated_at = ?
+                WHERE company_uid = ?;
+                """,
                 (now, sender_domain),
             )
             db.execute(

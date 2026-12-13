@@ -3,10 +3,11 @@ import csv
 import time
 import random
 import smtplib
+import requests
 import pandas as pd
 from datetime import datetime, timezone
 from email.mime.text import MIMEText
-from typing import Callable
+from typing import Callable, Optional, Dict, Any
 
 from crm_engine import CRMEngine, HARD_MAX_DAILY_LIMIT
 from country_calendar import evaluate_outreach_window, next_business_days_utc
@@ -99,8 +100,30 @@ def send_email_smtp(
     raise last_exc
 
 
+def send_telegram_alert(message: str) -> bool:
+    """Sends an operational alert via Telegram Bot API using secrets from os.environ."""
+    bot_token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+    if not bot_token or not chat_id:
+        return False
+
+    url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+    try:
+        resp = requests.post(
+            url,
+            json={"chat_id": chat_id, "text": message[:4000]},
+            timeout=15,
+        )
+        resp.raise_for_status()
+        return True
+    except Exception as e:
+        print(f"[ALERT] Telegram notification failed: {_sanitize_error(e, bot_token)}")
+        return False
+
+
 def notify_owner(subject: str, message: str) -> None:
     print(f"[ALERT] {subject}: {message}")
+    send_telegram_alert(f"{subject}\n\n{message}")
     smtp_user = os.environ.get("GMAIL_USER", GMAIL_USER).strip() or GMAIL_USER
     smtp_password = os.environ.get("GMAIL_APP_PASSWORD", GMAIL_APP_PASSWORD).strip() or GMAIL_APP_PASSWORD
     owner_email = os.environ.get("OWNER_NOTIFY_EMAIL", OWNER_NOTIFY_EMAIL).strip() or OWNER_NOTIFY_EMAIL
@@ -109,6 +132,11 @@ def notify_owner(subject: str, message: str) -> None:
             send_email_smtp(owner_email, subject, message)
         except Exception as e:
             print(f"[ALERT] Owner email notification failed: {_sanitize_error(e, smtp_password)}")
+
+
+def generate_dashboard(crm: CRMEngine, run_summary: Optional[Dict[str, Any]] = None) -> str:
+    """Generates DASHBOARD.md with executive KPIs, API usage, and recent prospects."""
+    return crm.export_dashboard(run_summary=run_summary)
 
 
 def export_csv_views(crm: CRMEngine) -> None:
@@ -245,6 +273,7 @@ def process_due_followups(crm: CRMEngine) -> int:
 
             try:
                 send_email_smtp(item["channel_value"], subj, body)
+                crm.record_api_usage("smtp_email", calls=1, errors=0)
                 crm.record_outreach_attempt(
                     company_uid=uid,
                     local_date=window["local_date"],
@@ -258,6 +287,7 @@ def process_due_followups(crm: CRMEngine) -> int:
                 sent_followups += 1
                 time.sleep(random.randint(45, 70))
             except Exception as e:
+                crm.record_api_usage("smtp_email", calls=1, errors=1)
                 print(f"[Follow-up] Failed for {uid}: {_sanitize_error(e)}")
         else:
             # Non-email follow-ups are queued for human execution (never unauthorized automation)
@@ -293,7 +323,15 @@ def main() -> None:
     if not allowed:
         print(f"[Acquisition Halted] {status_reason}")
         export_csv_views(crm)
-        crm.export_dashboard()
+        generate_dashboard(
+            crm,
+            {
+                "Status": "HALTED",
+                "Reason": status_reason,
+                "Inbox Checked": inbox_stats.get("checked", 0),
+                "Opt-Outs Detected": inbox_stats.get("opt_outs", 0),
+            },
+        )
         return
 
     # 3. Process due follow-ups for already-contacted prospects
@@ -322,7 +360,15 @@ def main() -> None:
         else:
             print(f"{LEADS_FILE} not found or empty.")
             export_csv_views(crm)
-            crm.export_dashboard()
+            generate_dashboard(
+                crm,
+                {
+                    "Status": "SKIPPED_NO_LEADS",
+                    "Target Markets": ", ".join(target_markets),
+                    "Follow-ups Sent": followups_sent,
+                    "Inbox Checked": inbox_stats.get("checked", 0),
+                },
+            )
             return
 
     state = crm.get_state()
@@ -338,6 +384,7 @@ def main() -> None:
     finally:
         conn.close()
 
+    discovered_count = 0
     if queued_count < effective_daily_limit:
         new_prospects = discover_qualified_prospects(
             known_domains=known_domains,
@@ -345,8 +392,10 @@ def main() -> None:
             target_pool_size=effective_daily_limit + 4,
             target_markets=target_markets,
         )
+        crm.record_api_usage("prospect_discovery", calls=1, errors=0)
         for p in new_prospects:
-            crm.upsert_qualified_company(p)
+            if crm.upsert_qualified_company(p):
+                discovered_count += 1
 
     # 6. Execute today's multi-channel outreach strictly within local business hours & daily limit
     conn = crm._connect()
@@ -402,6 +451,7 @@ def main() -> None:
 
             try:
                 send_email_smtp(comp["channel_value"], subj, body)
+                crm.record_api_usage("smtp_email", calls=1, errors=0)
                 ok, _ = crm.record_outreach_attempt(
                     company_uid=uid,
                     local_date=local_date,
@@ -417,6 +467,7 @@ def main() -> None:
                     print(f"[{engaged_today}/{effective_daily_limit}] Email sent to {comp['firm_name']} ({uid})")
                     time.sleep(random.randint(50, 80))
             except Exception as e:
+                crm.record_api_usage("smtp_email", calls=1, errors=1)
                 print(f"[Email Failed] {comp['firm_name']} ({uid}): {_sanitize_error(e)}")
         else:
             # Compliant multi-channel handling: never automate unauthorized LinkedIn/form/phone blasts;
@@ -436,7 +487,17 @@ def main() -> None:
                 print(f"[{engaged_today}/{effective_daily_limit}] Queued {channel} outreach for {comp['firm_name']}")
 
     export_csv_views(crm)
-    crm.export_dashboard()
+    generate_dashboard(
+        crm,
+        {
+            "Status": "COMPLETED",
+            "Target Markets": ", ".join(target_markets),
+            "New Prospects Added": discovered_count,
+            "Engaged This Run": engaged_today,
+            "Follow-ups Sent": followups_sent,
+            "Inbox Checked": inbox_stats.get("checked", 0),
+        },
+    )
     print(f"[Run Complete] Unique companies engaged this run: {engaged_today}")
 
 
