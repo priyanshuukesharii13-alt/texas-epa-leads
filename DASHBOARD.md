@@ -1,6 +1,6 @@
 # Texas EPA Leads — Acquisition, Funnel & Revenue Dashboard
 
-_Last Updated (UTC): `2026-12-14T04:59:04Z`_
+_Last Updated (UTC): `2026-12-14T08:34:34Z`_
 
 ## Executive KPIs
 
@@ -39,10 +39,6 @@ _Last Updated (UTC): `2026-12-14T04:59:04Z`_
 
 | Firm | Domain | Country | Industry | Channel | Status | Reply | Sales Stage | Last Contact | Revenue |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | ---: |
-| Amerigo Austin, TX Environmental Consult | amerigo-env.com | US |  | email | SCHEDULED | NONE | PROSPECT | — | $0.00 |
-| Air Permitting Consultants | glowenvironmental.com | US |  | email | SCHEDULED | NONE | PROSPECT | — | $0.00 |
-| Air Permitting & Environmental Complianc | cleancaptech.com | US |  | linkedin | SCHEDULED | NONE | PROSPECT | — | $0.00 |
-| Cypressec | cypressec.com | US |  | contact_form | SCHEDULED | NONE | PROSPECT | — | $0.00 |
 | Environmental Consulting, Environmental  | eppersonenvironmental.com | US |  | email | SCHEDULED | NONE | PROSPECT | — | $0.00 |
 | New Age Environmental | naeconsultants.com | US |  | email | SCHEDULED | NONE | PROSPECT | — | $0.00 |
 | Safety Consulting in El Paso | provisioehs.com | US |  | email | SCHEDULED | NONE | PROSPECT | — | $0.00 |
@@ -54,3 +50,7 @@ _Last Updated (UTC): `2026-12-14T04:59:04Z`_
 | Industrial Hygiene, Asbestos, Lead, Mold | turnstoneehs.net | US |  | phone | SCHEDULED | NONE | PROSPECT | — | $0.00 |
 | Houston EHS Services | tesconsult.com | US |  | email | SCHEDULED | NONE | PROSPECT | — | $0.00 |
 | EnviroTas, Inc. | envirotasinc.com | US |  | email | SCHEDULED | NONE | PROSPECT | — | $0.00 |
+| OccuSafe Industrial Hygiene Consulting | occusafeinc.com | US |  | contact_form | SCHEDULED | NONE | PROSPECT | — | $0.00 |
+| What is Hazardous? Meaning and 10 Differ | hseblog.com | US |  | contact_form | SCHEDULED | NONE | PROSPECT | — | $0.00 |
+| Amerigo Austin, TX Environmental Consult | amerigo-env.com | US |  | email | SCHEDULED | NONE | PROSPECT | — | $0.00 |
+| Air Permitting Consultants | glowenvironmental.com | US |  | email | SCHEDULED | NONE | PROSPECT | — | $0.00 |
