@@ -378,8 +378,10 @@ def main() -> None:
     conn = crm._connect()
     try:
         known_domains = {r["domain"] for r in conn.execute("SELECT domain FROM companies").fetchall()}
+        placeholders = ",".join("?" for _ in target_markets)
         queued_count = conn.execute(
-            "SELECT COUNT(*) FROM companies WHERE status IN ('QUALIFIED', 'SCHEDULED')"
+            f"SELECT COUNT(*) FROM companies WHERE status IN ('QUALIFIED', 'SCHEDULED') AND country_code IN ({placeholders})",
+            tuple(target_markets),
         ).fetchone()[0]
     finally:
         conn.close()
@@ -400,14 +402,17 @@ def main() -> None:
     # 6. Execute today's multi-channel outreach strictly within local business hours & daily limit
     conn = crm._connect()
     try:
+        placeholders = ",".join("?" for _ in target_markets)
         candidates = [
             dict(r)
             for r in conn.execute(
-                """
+                f"""
                 SELECT * FROM companies
                 WHERE status IN ('QUALIFIED', 'SCHEDULED')
+                  AND country_code IN ({placeholders})
                 ORDER BY quality_score DESC, created_at ASC;
-                """
+                """,
+                tuple(target_markets),
             ).fetchall()
         ]
     finally:
