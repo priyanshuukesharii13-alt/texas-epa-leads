@@ -1,4 +1,7 @@
 Sent_At_UTC,Company_UID,Step,Channel,Subject,Delivery_Status
+2026-12-14T12:15:51Z,cced.com.om,1,email,Oman EHS operations and Texas regulatory data,SENT_EMAIL_TO_CCED-inquires@cced.com.om
+2026-12-14T12:15:51Z,salalahport.com.om,1,contact_form,Port environmental compliance and safety intelligence,QUEUED_HUMAN_CONTACT_FORM
+2026-12-14T12:15:51Z,odfjelltechnology.com,1,contact_form,TX regulatory enforcement alerts for Odfjell,QUEUED_HUMAN_CONTACT_FORM
 2026-12-14T11:48:26Z,mds.com.om,1,email,Compliance intelligence for your facility operations,SENT_EMAIL_TO_info@mds.com.om
 2026-12-14T11:47:28Z,aaoman.com.om,1,email,Tracking environmental enforcement risks in Texas operations,SENT_EMAIL_TO_aaoman@omantel.net.om
 2026-12-14T11:46:14Z,acsc.com.om,1,email,Oman compliance data and Texas enforcement leads,SENT_EMAIL_TO_marketing@acsc.com.om
