@@ -1,4 +1,11 @@
 Sent_At_UTC,Company_UID,Step,Channel,Subject,Delivery_Status
+2026-12-14T11:48:26Z,mds.com.om,1,email,Compliance intelligence for your facility operations,SENT_EMAIL_TO_info@mds.com.om
+2026-12-14T11:47:28Z,aaoman.com.om,1,email,Tracking environmental enforcement risks in Texas operations,SENT_EMAIL_TO_aaoman@omantel.net.om
+2026-12-14T11:46:14Z,acsc.com.om,1,email,Oman compliance data and Texas enforcement leads,SENT_EMAIL_TO_marketing@acsc.com.om
+2026-12-14T11:46:13Z,cargoagentnetwork.com,1,contact_form,Oman logistics compliance and Texas enforcement intel,QUEUED_HUMAN_CONTACT_FORM
+2026-12-14T11:46:13Z,duloman.com,1,linkedin,Regulatory enforcement tracking for Duqm Logistics,QUEUED_HUMAN_LINKEDIN
+2026-12-14T11:45:11Z,mt.com.om,1,email,Texas environmental enforcement data for Mawarid Tamkeen,SENT_EMAIL_TO_info@mt.com.om
+2026-12-14T11:44:16Z,portofduqm.om,1,email,Regulatory enforcement tracking for Port of Duqm,SENT_EMAIL_TO_portcommercialteam@portofduqm.om
 2026-12-11T15:51:08Z,bes-corp.com,1,email,TCEQ enforcement leads for Texas manufacturers,SENT_EMAIL_TO_info@bes-corp.Com
 2026-12-11T15:51:07Z,laenvironmental.com,1,contact_form,Texas environmental enforcement leads for Larson,QUEUED_HUMAN_CONTACT_FORM
 2026-12-11T15:49:59Z,peaceenvironmental.com,1,email,Permian Basin environmental enforcement updates,SENT_EMAIL_TO_support@peaceenvironmental.com
