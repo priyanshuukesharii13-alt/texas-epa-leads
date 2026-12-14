@@ -1,6 +1,6 @@
 # Texas EPA Leads — Acquisition, Funnel & Revenue Dashboard
 
-_Last Updated (UTC): `2026-12-13T22:21:49Z`_
+_Last Updated (UTC): `2026-12-14T01:53:34Z`_
 
 ## Executive KPIs
 
