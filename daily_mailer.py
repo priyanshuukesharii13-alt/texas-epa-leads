@@ -505,6 +505,24 @@ def main() -> None:
     )
     print(f"[Run Complete] Unique companies engaged this run: {engaged_today}")
 
+    if (
+        discovered_count > 0
+        or engaged_today > 0
+        or followups_sent > 0
+        or inbox_stats.get("opt_outs", 0) > 0
+        or inbox_stats.get("prospect_replies", 0) > 0
+    ):
+        summary_msg = (
+            f"Acquisition Run Update ({', '.join(target_markets)})\n"
+            f"? New Prospects Added: {discovered_count}\n"
+            f"? Engaged This Run: {engaged_today}/{effective_daily_limit}\n"
+            f"? Follow-ups Sent: {followups_sent}\n"
+            f"? Replies: {inbox_stats.get('prospect_replies', 0)} | Opt-outs: {inbox_stats.get('opt_outs', 0)}\n"
+            f"? Confirmed Clients: {crm.get_confirmed_count()}/50"
+        )
+        sent_tg = send_telegram_alert(summary_msg)
+        print(f"[Telegram] Summary alert sent: {sent_tg}")
+
 
 if __name__ == "__main__":
     main()
