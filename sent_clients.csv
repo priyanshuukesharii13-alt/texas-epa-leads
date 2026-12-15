@@ -1,4 +1,14 @@
 Sent_At_UTC,Company_UID,Step,Channel,Subject,Delivery_Status
+2026-12-15T12:15:44Z,bakertilly.com.kw,1,email,Cross-border regulatory enforcement intelligence for TX,SENT_EMAIL_TO_bdservices@bakertilly.com.kw
+2026-12-15T12:14:48Z,gcc.com.kw,1,email,TX environmental enforcement data for GCC clients,SENT_EMAIL_TO_Bdm@gcc.com.kw
+2026-12-15T12:13:47Z,cmioman.com,1,email,Oman lime production compliance and Texas enforcement,SENT_EMAIL_TO_sm@cmioman.com
+2026-12-15T12:12:46Z,peri.com.kw,1,email,Regulatory intelligence for Kuwait construction sites,SENT_EMAIL_TO_info@peri.com.kw
+2026-12-15T12:11:39Z,muscatepsco.com,1,email,Regulatory enforcement intelligence for Texas expansion,SENT_EMAIL_TO_info@muscatepsco.com
+2026-12-15T12:11:37Z,cryostar.com,1,contact_form,Regulatory enforcement trends in energy hubs,QUEUED_HUMAN_CONTACT_FORM
+2026-12-15T12:10:34Z,nmc-oman.com,1,email,Compliance data for NMC Oman operations,SENT_EMAIL_TO_abhilash@nmc-oman.com
+2026-12-15T12:10:33Z,eservices.ea.gov.om,1,contact_form,Tracking Texas environmental enforcement data,QUEUED_HUMAN_CONTACT_FORM
+2026-12-15T12:09:41Z,5elements.earth,1,email,Environmental enforcement data for your advisory practice,SENT_EMAIL_TO_enquiries@5elements.earth
+2026-12-15T12:08:29Z,alsafaenv.biz,1,email,Oman compliance tracking and TX enforcement data,SENT_EMAIL_TO_mohammed@alsafaenv.com
 2026-12-14T12:15:51Z,cced.com.om,1,email,Oman EHS operations and Texas regulatory data,SENT_EMAIL_TO_CCED-inquires@cced.com.om
 2026-12-14T12:15:51Z,salalahport.com.om,1,contact_form,Port environmental compliance and safety intelligence,QUEUED_HUMAN_CONTACT_FORM
 2026-12-14T12:15:51Z,odfjelltechnology.com,1,contact_form,TX regulatory enforcement alerts for Odfjell,QUEUED_HUMAN_CONTACT_FORM
