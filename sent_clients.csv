@@ -1,4 +1,14 @@
 Sent_At_UTC,Company_UID,Step,Channel,Subject,Delivery_Status
+2026-12-16T06:08:33Z,bdo.com.om,1,contact_form,TX regulatory enforcement leads for BDO advisory,QUEUED_HUMAN_CONTACT_FORM
+2026-12-16T06:07:41Z,cinet.com.kw,1,email,Regulatory compliance intelligence for CINET,SENT_EMAIL_TO_info@cinet.com.kw
+2026-12-16T06:06:22Z,yellowpages.om,1,email,Regulatory enforcement tracking for logistics,SENT_EMAIL_TO_info@yellowpages.om
+2026-12-16T06:05:25Z,fdi.com.kw,1,email,TX regulatory enforcement updates for FDI,SENT_EMAIL_TO_info@fdi.com.kw
+2026-12-16T06:04:15Z,dwc.com.kw,1,email,Texas regulatory enforcement updates,SENT_EMAIL_TO_info@dwc.com.kw
+2026-12-16T06:04:14Z,sib.om,1,contact_form,Regulatory compliance intelligence for Sib,QUEUED_HUMAN_CONTACT_FORM
+2026-12-16T06:03:03Z,kcpc.com.kw,1,email,Compliance intelligence for KCPC infrastructure projects,SENT_EMAIL_TO_kcpc@kcpc.com.kw
+2026-12-16T06:01:48Z,talent.com.om,1,email,Compliance intelligence for Talent Electric manufacturing units,SENT_EMAIL_TO_info@talent.com.om
+2026-12-16T06:01:46Z,munanoorgroup.com,1,contact_form,Regulatory enforcement trends for engineering,QUEUED_HUMAN_CONTACT_FORM
+2026-12-16T06:00:49Z,heisco.com,1,email,Regulatory enforcement updates for Heisco,SENT_EMAIL_TO_Managersalem.marafi@heisco.com
 2026-12-15T12:15:44Z,bakertilly.com.kw,1,email,Cross-border regulatory enforcement intelligence for TX,SENT_EMAIL_TO_bdservices@bakertilly.com.kw
 2026-12-15T12:14:48Z,gcc.com.kw,1,email,TX environmental enforcement data for GCC clients,SENT_EMAIL_TO_Bdm@gcc.com.kw
 2026-12-15T12:13:47Z,cmioman.com,1,email,Oman lime production compliance and Texas enforcement,SENT_EMAIL_TO_sm@cmioman.com
