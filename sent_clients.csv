@@ -1,4 +1,8 @@
 Sent_At_UTC,Company_UID,Step,Channel,Subject,Delivery_Status
+2026-12-17T13:10:16Z,accwll.com,1,email,Industrial regulatory enforcement trends,SENT_EMAIL_TO_info@accwll.com
+2026-12-17T13:10:15Z,mkgroup.com.kw,1,contact_form,Regulatory enforcement intel for MK Group production,QUEUED_HUMAN_CONTACT_FORM
+2026-12-17T13:10:15Z,unionengineering-kw.com,1,phone,Compliance intelligence for Kuwait industrial operations,QUEUED_HUMAN_PHONE
+2026-12-17T13:08:57Z,ahloilfield.com,1,email,Regulatory trends in refinery maintenance,SENT_EMAIL_TO_info@ahloilfield.com
 2026-12-16T06:08:33Z,bdo.com.om,1,contact_form,TX regulatory enforcement leads for BDO advisory,QUEUED_HUMAN_CONTACT_FORM
 2026-12-16T06:07:41Z,cinet.com.kw,1,email,Regulatory compliance intelligence for CINET,SENT_EMAIL_TO_info@cinet.com.kw
 2026-12-16T06:06:22Z,yellowpages.om,1,email,Regulatory enforcement tracking for logistics,SENT_EMAIL_TO_info@yellowpages.om
