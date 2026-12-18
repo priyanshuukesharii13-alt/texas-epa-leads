@@ -1,6 +1,6 @@
 # Texas EPA Leads — Acquisition, Funnel & Revenue Dashboard
 
-_Last Updated (UTC): `2026-12-18T17:51:18Z`_
+_Last Updated (UTC): `2026-12-18T21:58:39Z`_
 
 ## Executive KPIs
 
@@ -24,16 +24,16 @@ _Last Updated (UTC): `2026-12-18T17:51:18Z`_
 | --- | --- |
 | Status | `COMPLETED` |
 | Target Markets | `KW, OM` |
-| New Prospects Added | `1` |
+| New Prospects Added | `0` |
 | Engaged This Run | `0` |
-| Follow-ups Sent | `6` |
+| Follow-ups Sent | `0` |
 | Inbox Checked | `0` |
 
 ## Daily API Usage
 
 | Date | Provider | Calls | Errors | Updated (UTC) |
 | --- | --- | ---: | ---: | --- |
-| 2026-12-18 | prospect_discovery | 3 | 0 | `2026-12-18T17:51:18Z` |
+| 2026-12-18 | prospect_discovery | 4 | 0 | `2026-12-18T21:58:39Z` |
 | 2026-12-18 | smtp_email | 6 | 0 | `2026-12-18T17:48:40Z` |
 | 2026-12-17 | prospect_discovery | 2 | 0 | `2026-12-17T13:08:56Z` |
 | 2026-12-17 | smtp_email | 2 | 0 | `2026-12-17T13:10:16Z` |
